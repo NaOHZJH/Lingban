@@ -1,0 +1,80 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.pyre/
+.hypothesis/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.tox/
+.nox/
+
+# Packaging and build output
+/build/
+/dist/
+*.egg-info/
+*.egg
+.eggs/
+pip-wheel-metadata/
+
+# Test and coverage output
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+/test-results/
+
+# Local environment and credentials; keep shareable templates
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.local.json
+*.local.yaml
+*.local.yml
+*.local.toml
+!*.local.example.json
+!*.local.example.yaml
+!*.local.example.yml
+!*.local.example.toml
+/config.local/
+/secrets/
+
+# Runtime data: conversations, memory, logs and temporary files
+/data/
+/logs/
+/runtime/
+/tmp/
+/temp/
+*.log
+*.log.*
+*.pid
+
+# Editor and operating system files
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.example.json
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Machine-specific coding assistant settings
+.claude/settings.local.json
+
+# Dependency manifests and lockfiles are intentionally tracked.
+# Put private configuration in .env, *.local.* or config.local/.
+# Keep shared defaults and example configuration free of secrets.
