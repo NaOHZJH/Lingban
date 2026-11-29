@@ -1,6 +1,11 @@
 """应用工厂、生命周期与健康检查测试。"""
 
 import json
+import tempfile
+from pathlib import Path
+from ai_service.paths import resolve_paths
+from ai_service.config import ConfigurationError
+from test_config import VALID
 import unittest
 
 from ai_service.app import create_app
@@ -37,7 +42,18 @@ async def asgi_get(app, path: str) -> tuple[int, bytes]:
 
 class HealthTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.app = create_app()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.paths = resolve_paths(data_dir=Path(temporary.name))
+        self.paths.config.write_text(VALID, encoding='utf-8')
+        self.app = create_app(self.paths)
+
+    async def test_invalid_config_never_ready(self):
+        self.paths.config.unlink()
+        with self.assertRaises(ConfigurationError):
+            async with self.app.router.lifespan_context(self.app):
+                self.fail('must not start')
+        self.assertFalse(self.app.state.ready)
 
     async def test_not_ready_before_lifespan(self) -> None:
         self.assertFalse(self.app.state.ready)

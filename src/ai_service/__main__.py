@@ -5,7 +5,9 @@ import sys
 
 import uvicorn
 
-from .app import app
+from pathlib import Path
+from .app import create_app
+from .paths import resolve_paths
 
 HOST = "127.0.0.1"  # 仅本机回环；正式监听方案仍待确认
 
@@ -26,8 +28,14 @@ def main(argv: list[str] | None = None) -> int:
         description="启动 AI 桌宠后端服务（开发调试用）",
     )
     parser.add_argument("--port", type=_port, required=True, help="监听端口，必须显式指定")
+    parser.add_argument("--config", type=Path, help="配置文件绝对路径")
+    parser.add_argument("--data-dir", type=Path, help="用户数据根目录绝对路径")
     args = parser.parse_args(argv)
-    uvicorn.run(app, host=HOST, port=args.port, log_level="info")
+    try:
+        paths = resolve_paths(args.config, args.data_dir)
+    except ValueError as exc:
+        parser.error(str(exc))
+    uvicorn.run(create_app(paths), host=HOST, port=args.port, log_level="info")
     return 0
 
 
