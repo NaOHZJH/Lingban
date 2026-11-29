@@ -1,18 +1,24 @@
 # AI 桌宠后端服务
 
-Python 3.13 + FastAPI 服务骨架：可独立启动、检查骨架健康状态并正常退出。已实现集中配置加载与路径管理；WebSocket、会话、模型调用和 Sidecar 集成尚未实现。
+Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步 mock 模型。真实模型、持久化、文件日志和 Sidecar 集成尚未实现。
 
 技术选型见 [docs/AI服务端技术约束.md](docs/AI服务端技术约束.md)，实施进度见 [docs/python-service-bootstrap.md](docs/python-service-bootstrap.md)。
 
 ## 环境与安装
 
-以下命令适用于 Windows PowerShell，均在仓库根目录执行。开发使用 Python 3.13，已验证版本为 3.13.5。安装依赖需要访问可用的 Python 包索引；启动前需要按下文“配置与路径”准备配置文件。
+以下命令适用于 Windows PowerShell，均在仓库根目录执行。开发使用 Python 3.13，本次复验为 3.13.18。安装依赖需要访问可用的 Python 包索引；启动前需要按下文“配置与路径”准备配置文件。
 
 首次安装（无需激活虚拟环境）：
 
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
+```
+
+需要运行测试或模拟客户端时，安装开发依赖：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
 已有 `.venv` 时可跳过创建步骤。虚拟环境只存在于本机，不纳入版本控制。若系统没有 `py` 命令，可在确认 `python --version` 为 3.13 后使用 `python -m venv .venv`。
@@ -49,12 +55,25 @@ py -3.13 -m venv .venv
 curl.exe -i http://127.0.0.1:8000/health
 ```
 
-- 骨架就绪：`200`，响应体 `{"status":"ok"}`。
+- 服务就绪：`200`，响应体 `{"status":"ok"}`。
 - 应用未就绪时返回 `503`；正常服务器会等待 lifespan 启动完成后再接收请求。
 
-该检查表示配置与目录初始化完成，不代表模型服务可用。
+该检查表示配置、人格资源、目录和会话存储初始化完成，不代表真实模型服务可用。
 
-FastAPI 接口文档位于 `http://127.0.0.1:8000/docs`，当前只有健康检查接口。若启动时使用其他端口，相应替换访问地址中的端口。应用启动时将就绪状态设为真，退出时在生命周期清理中复位。
+FastAPI 接口文档位于 `http://127.0.0.1:8000/docs`，当前 HTTP 接口只有健康检查；WebSocket 端点为 `/ws`。若启动时使用其他端口，相应替换访问地址中的端口。应用启动时将就绪状态设为真，退出时在生命周期清理中复位。
+
+## WebSocket 与模拟客户端
+
+WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消和错误语义见 [通信协议 v0.1](docs/communication-protocol.md)。
+
+开发用模拟客户端（仅用于调试，不进入交付产物）：
+
+```powershell
+.\.venv\Scripts\python.exe tools\mock_client.py --url ws://127.0.0.1:8000/ws --text "你好"
+.\.venv\Scripts\python.exe tools\mock_client.py --url ws://127.0.0.1:8000/ws --text "讲个长故事" --cancel-after 0.05
+```
+
+模拟客户端依赖开发依赖 `websockets`，运行前先执行 `pip install -e ".[dev]"`。当前服务使用内置 MockLLM，不访问真实模型；回复按固定规则生成。
 
 ## 测试
 
@@ -63,9 +82,9 @@ FastAPI 接口文档位于 `http://127.0.0.1:8000/docs`，当前只有健康检�
 .\.venv\Scripts\python.exe -m pip check
 ```
 
-测试覆盖：应用创建后未就绪、未就绪时 `/health` 返回 503、lifespan 就绪与清理、非法启动参数非零退出（通过 `python -m ai_service` 子进程验证）。
+测试覆盖：配置加载与路径、协议解析与错误帧、内存会话与历史裁剪、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、非法启动参数非零退出。
 
-当前 13 项测试已通过；另外已验证真实 HTTP 健康检查、端口占用时非零退出、Uvicorn 正常关闭及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
+当前 52 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、端口占用时非零退出、Uvicorn 正常关闭及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
 
 ## 常见问题
 
@@ -75,6 +94,9 @@ FastAPI 接口文档位于 `http://127.0.0.1:8000/docs`，当前只有健康检�
 | 提示必须提供 `--port` | 启动时显式指定端口，例如 `--port 8000` |
 | 端口已被占用 | 更换空闲端口，并同步修改健康检查地址 |
 | 健康检查连接失败 | 检查服务终端是否已退出或报错，确认访问端口与启动参数一致 |
+| WebSocket 连接失败 | 确认服务已启动、URL 端口与 `--port` 一致、路径为 `/ws` |
+| 模拟客户端提示缺少 websockets | 安装开发依赖：`-m pip install -e ".[dev]"` |
+| 回复内容不像真实模型 | 当前使用内置 MockLLM，真实模型尚未接入 |
 | 修改源码后行为未变化 | 当前不自动重载，停止服务后重新启动 |
 
 ## 目录结构
@@ -82,28 +104,45 @@ FastAPI 接口文档位于 `http://127.0.0.1:8000/docs`，当前只有健康检�
 ```text
 src/ai_service/
   __init__.py
-  __main__.py   # 开发命令行入口
-  app.py        # 应用工厂、生命周期、健康检查
+  __main__.py              # 开发命令行入口
+  app.py                   # 应用工厂、生命周期、HTTP/WebSocket 接入
+  config.py                # TOML 配置加载
+  paths.py                 # 用户路径与资源路径
+  api/ws.py                # WebSocket 端点与请求任务
+  core/persona.py          # 人格加载与上下文组装
+  core/requests.py         # 连接、请求注册与取消
+  core/sessions.py         # 内存会话与历史裁剪
+  llm/base.py              # 异步 LLM 接口
+  llm/mock.py              # 模拟模型
+  protocol/errors.py       # 错误码
+  protocol/models.py       # 协议解析与帧构造
+  resources/persona/default.md
+tools/
+  mock_client.py           # 开发用模拟客户端
 tests/
-  test_app.py   # 健康检查及生命周期
-  test_cli.py   # 启动参数与退出码
-docs/          # 技术约束、协议草案与实施清单
+  test_app.py              # 健康检查及生命周期
+  test_cli.py              # 启动参数与退出码
+  test_config.py           # 配置与路径
+  test_protocol.py         # 协议解析与帧
+  test_sessions.py         # 会话、历史与人格
+  test_ws.py               # WebSocket 端到端
+docs/
 pyproject.toml
-AGENTS.md      # 项目执行约定
+AGENTS.md                  # 项目执行约定
 ```
 
 ## 当前边界
 
-不包含 WebSocket、会话、模型调用和 Sidecar；不为后续功能预建空模块。协议草案中的待确认项不作为已确认决定。
+包含配置加载、WebSocket 通信、内存会话和 mock 模型；不包含真实模型接入、持久化存储、文件日志、PyInstaller 打包和 Sidecar 集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-后续按通信协议、会话管理和异步模型接口逐步补充实现，并同步更新本 README 的启动参数、配置说明和验证方法。正式交付计划使用 PyInstaller onedir，由 Tauri 2 Sidecar 启动；当前尚无打包产物或集成启动命令。
+后续按真实模型异步接入、情绪与上下文细化、取消与异常加固、稳定性和打包逐步补充实现。正式交付计划使用 PyInstaller onedir，由 Tauri 2 Sidecar 启动；当前尚无打包产物或集成启动命令。
 
 ## 相关文档
 
 - [AI 服务端技术约束](docs/AI服务端技术约束.md)：已确认的技术选择与职责边界。
-- [Python 服务骨架工作清单](docs/python-service-bootstrap.md)：前三项工作及验证记录。
-- [通信协议草案](docs/communication-protocol.md)：消息类型、请求生命周期和错误语义。
-- [会话数据结构草案](docs/session-data-model.md)：会话、请求状态和上下文规则。
+- [Python 服务骨架工作清单](docs/python-service-bootstrap.md)：骨架、配置、WebSocket 与验证记录。
+- [通信协议 v0.1](docs/communication-protocol.md)：已确认的消息类型、请求生命周期和错误语义。
+- [会话数据结构 v0.1](docs/session-data-model.md)：已确认的会话、请求状态和上下文规则。
 - [7 天开发工作流程](docs/AI电子桌宠7天工作流程.md)：完整产品计划，客户端任务不属于 AI 服务开发范围。
 
 ## 配置与路径（2026-11-29）
@@ -124,6 +163,6 @@ AGENTS.md      # 项目执行约定
 配置未知字段、语法错误、缺失或无效字段、密钥缺失会导致启动失败。
 日志和数据目录自动创建并检查可写性；配置对象的 repr 与校验错误不输出密钥。
 
-当前健康检查表示配置和目录初始化完成，不验证模型服务可用性。
-日志仍输出到终端，日志目录仅预备，尚未实现文件日志；模型调用、WebSocket、会话和打包仍未实现。
-只读资源路径定位到包内 resources，尚无资源或 PyInstaller 打包验收。
+当前健康检查表示配置、人格资源、目录和会话存储初始化完成，不验证真实模型服务可用性。
+日志仍输出到终端，日志目录仅预备，尚未实现文件日志；当前使用 mock 模型，未接入真实模型；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
+只读资源路径定位到包内 resources，人格资源已放入；PyInstaller 打包验收尚未进行。

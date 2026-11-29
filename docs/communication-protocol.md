@@ -1,6 +1,6 @@
-# 通信协议草案 v0.1
+# 通信协议 v0.1（已确认）
 
-状态：待确认。本文包含实现建议，不代表已确认的技术选择；实现以 [AI 服务端技术约束](AI服务端技术约束.md) 为准。会话结构见 [session-data-model.md](session-data-model.md)。
+状态：已确认（2026-11-29），作为首周 MVP 的通信契约。消息字段、单会话串行、取消语义和错误码以本文为准；实现仍以 [AI 服务端技术约束](AI服务端技术约束.md) 为准。会话结构见 [session-data-model.md](session-data-model.md)。
 
 ## 消息格式
 
@@ -63,8 +63,58 @@ Python AI 服务与客户端通过 WebSocket 交换 JSON，每个文本帧承载
 
 `message` 可供界面展示，不含密钥、堆栈或上游敏感信息；`retryable` 仅表示允许用户稍后重新发送。
 
-## 待确认建议
+## 定稿记录与实现约定
 
-- 确认本草案字段、单会话串行规则、取消语义及错误码后再实施。
-- WebSocket 监听范围建议为 `127.0.0.1`；端口分配与发现、鉴权、连接归属和客户端直连或转发方式另行约定。会话 ID 不是访问凭证。
-- Sidecar 启动参数、就绪通知和退出协调另行约定；配置格式与具体路径、打包目标架构在对应模块开发时确认。
+2026-11-29 用户确认以本草案 v0.1 定稿，并确认以下实现约定。消息字段、单会话串行、取消语义和错误码以本文为准。
+
+### 连接与会话（方案 A）
+
+- 会话状态按 `session_id` 管理，不将连接永久绑定到会话。
+- 每个请求记录所属连接；同一会话同时只允许一个在途请求。
+- 断线只取消该连接发起的在途请求，不提交本轮；已提交历史保留。
+- 重连沿用同一 `session_id` 可继续内存历史，但不重放丢失片段。
+
+### 错误与关闭
+
+- 无法解析 JSON、缺字段或字段类型不合法：返回 `INVALID_MESSAGE`，`scope=message`；能取得的 ID 回显，取不到的为 `null`；保留连接。
+- 协议版本字符串不支持：返回 `UNSUPPORTED_VERSION`，`scope=message`、`retryable=false`；发送后以 1008 关闭连接。
+- 协议版本缺失或不是字符串：归 `INVALID_MESSAGE`，保留连接。
+- 错误帧的 `protocol_version` 固定为 `"0.1"`。
+- 请求级错误终止该请求；消息级错误不影响其他请求或原请求。
+
+### 情绪
+
+- 每个成功请求至多发送一次情绪，在全部 `text_delta` 之后、`done` 之前发送。
+- 缺失或无效时服务端发送 `neutral`。
+- 客户端允许 `emotion` 出现在 `done` 前的任意位置。
+
+### 资源上限
+
+| 项目 | 上限 |
+| --- | --- |
+| `user_message.text` | 8,000 个 Unicode 字符（去首尾空白后） |
+| 会话数量 | 100 |
+| 会话空闲过期 | 30 分钟 |
+| 历史长度 | 50 轮或 32,768 字符 |
+| WebSocket 单帧 | 64 KiB |
+
+超过 64 KiB 的 WebSocket 帧直接以 1009 关闭连接。
+
+### 请求与标识
+
+- `cancel` 按 `(session_id, request_id)` 匹配；已接受请求 ID 保留到会话结束。
+- 取消已完成、已取消、失败或取消中的请求直接忽略；未知请求返回 `REQUEST_NOT_FOUND`。
+- 只有已接受的生成请求占用请求 ID；被 `SESSION_BUSY`、`INVALID_INPUT` 等拒绝的 ID 可复用。
+- 重复 `user_message` 返回 `DUPLICATE_REQUEST`，不影响原请求。
+- 只有被接受的 `user_message` 创建会话；被拒绝的消息和 `cancel` 不创建、不更新会话。
+- `session_id` / `request_id` 为 1–64 字符，仅允许 `[A-Za-z0-9_-]`。
+- `text_delta.seq` 从 0 连续递增；客户端容忍重复或乱序片段。
+- 本版无应用层心跳，依赖 WebSocket ping/pong；不提供断点续传或自动重放。
+- 协议版本只接受精确的 `"0.1"`。
+- `done.status` 仅 `completed` 或 `cancelled`；失败只发送 `error`，不追加 `done`。
+- `retryable` 为 `true` 的错误码：`SESSION_BUSY`、`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`RATE_LIMITED`、`INTERNAL_ERROR`；其余为 `false`。
+
+## 仍待确认
+
+- WebSocket 监听范围建议为 `127.0.0.1`；端口分配与发现、鉴权、连接归属和客户端直连或 Rust 转发方式另行约定。会话 ID 不是访问凭证。
+- Sidecar 启动参数、就绪通知和退出协调另行约定；打包目标架构在对应模块开发时确认。
