@@ -2,12 +2,13 @@
 
 import argparse
 import sys
+from pathlib import Path
 
 import uvicorn
 
-from pathlib import Path
 from .app import create_app
 from .paths import resolve_paths
+from .protocol.models import MAX_WS_FRAME_BYTES
 
 HOST = "127.0.0.1"  # 仅本机回环；正式监听方案仍待确认
 
@@ -35,7 +36,13 @@ def main(argv: list[str] | None = None) -> int:
         paths = resolve_paths(args.config, args.data_dir)
     except ValueError as exc:
         parser.error(str(exc))
-    uvicorn.run(create_app(paths), host=HOST, port=args.port, log_level="info")
+    uvicorn.run(
+        create_app(paths),
+        host=HOST,
+        port=args.port,
+        log_level="info",
+        ws_max_size=MAX_WS_FRAME_BYTES,
+    )
     return 0
 
 

@@ -1,0 +1,302 @@
+"""WebSocket 端点、消息分发与请求生成任务。"""
+
+import asyncio
+import logging
+import time
+
+from fastapi import WebSocket, WebSocketDisconnect
+
+from ..config import ServiceConfig
+from ..core.persona import Persona, build_messages
+from ..core.requests import (
+    TERMINAL_STATUSES,
+    Connection,
+    ConnectionClosed,
+    RequestHandle,
+    RequestRegistry,
+    RequestState,
+)
+from ..core.sessions import Session, SessionCapacityError, SessionStore
+from ..llm.base import AsyncLLM, LLMError
+from ..protocol.errors import ErrorCode, ErrorScope, ProtocolError
+from ..protocol.models import (
+    MAX_WS_FRAME_BYTES,
+    ClientMessage,
+    Emotion,
+    MessageType,
+    done_frame,
+    emotion_frame,
+    error_frame,
+    parse_client_message,
+    text_delta_frame,
+)
+
+logger = logging.getLogger("ai_service.ws")
+
+
+async def websocket_endpoint(websocket: WebSocket) -> None:
+    app = websocket.scope["app"]
+    state = app.state
+    sessions: SessionStore = state.sessions
+    registry: RequestRegistry = state.requests
+    llm: AsyncLLM = state.llm
+    persona: Persona = state.persona
+    config: ServiceConfig = state.config
+
+    await websocket.accept()
+    connection = Connection(websocket)
+    logger.info("ws connected connection_id=%s", connection.connection_id)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > MAX_WS_FRAME_BYTES:
+                await websocket.close(code=1009, reason="消息过大")
+                break
+
+            try:
+                message = parse_client_message(raw)
+            except ProtocolError as error:
+                await connection.send(error_frame(error))
+                if error.close_after:
+                    await websocket.close(code=1008, reason="协议版本不支持")
+                    break
+                continue
+
+            try:
+                if message.type is MessageType.USER_MESSAGE:
+                    await _handle_user_message(connection, message, sessions, registry, llm, persona, config)
+                else:
+                    await _handle_cancel(connection, message, sessions, registry)
+            except Exception:
+                logger.exception("处理消息失败 connection_id=%s", connection.connection_id)
+                await connection.send(
+                    error_frame(
+                        ProtocolError(
+                            ErrorCode.INTERNAL_ERROR,
+                            scope="message",
+                            session_id=message.session_id,
+                            request_id=message.request_id,
+                        )
+                    )
+                )
+    except (WebSocketDisconnect, RuntimeError):
+        logger.info("ws disconnected connection_id=%s", connection.connection_id)
+    except asyncio.CancelledError:
+        raise
+    finally:
+        connection.closed = True
+        tasks = registry.cancel_connection(connection.connection_id)
+        if tasks:
+            try:
+                _, pending = await asyncio.wait(tasks, timeout=5)
+            except asyncio.CancelledError:
+                for task in tasks:
+                    task.cancel()
+                raise
+            for task in pending:
+                task.cancel()
+        logger.info("ws closed connection_id=%s", connection.connection_id)
+
+
+async def _handle_user_message(
+    connection: Connection,
+    message: ClientMessage,
+    sessions: SessionStore,
+    registry: RequestRegistry,
+    llm: AsyncLLM,
+    persona: Persona,
+    config: ServiceConfig,
+) -> None:
+    session = sessions.get(message.session_id)
+
+    if session is not None and message.request_id in session.used_request_ids:
+        await _send_error(connection, ErrorCode.DUPLICATE_REQUEST, message)
+        return
+    if session is not None and session.active_request_id is not None:
+        await _send_error(connection, ErrorCode.SESSION_BUSY, message)
+        return
+    if session is None:
+        try:
+            session = sessions.create(message.session_id)
+        except SessionCapacityError:
+            await _send_error(connection, ErrorCode.RATE_LIMITED, message)
+            return
+
+    sessions.accept_request(session, message.request_id)
+    request_state = RequestState(
+        session_id=message.session_id,
+        request_id=message.request_id,
+        user_text=message.text or "",
+    )
+    handle = RequestHandle(
+        session=session,
+        state=request_state,
+        connection_id=connection.connection_id,
+    )
+    registry.register(handle)
+    connection.owned_requests.add(handle.key)
+    handle.task = asyncio.create_task(
+        _run_request(handle, connection, sessions, registry, session, llm, persona, config),
+        name=f"request:{handle.key[0]}:{handle.key[1]}",
+    )
+    logger.info("request accepted session_id=%s request_id=%s", handle.key[0], handle.key[1])
+
+
+async def _handle_cancel(
+    connection: Connection,
+    message: ClientMessage,
+    sessions: SessionStore,
+    registry: RequestRegistry,
+) -> None:
+    session = sessions.get(message.session_id)
+    if session is None:
+        await _send_error(connection, ErrorCode.REQUEST_NOT_FOUND, message)
+        return
+
+    handle = registry.get(message.session_id, message.request_id)
+    if handle is None:
+        if message.request_id in session.used_request_ids:
+            return
+        await _send_error(connection, ErrorCode.REQUEST_NOT_FOUND, message)
+        return
+
+    if registry.request_cancel(handle):
+        logger.info("request cancelling session_id=%s request_id=%s", message.session_id, message.request_id)
+
+
+async def _send_error(
+    connection: Connection,
+    code: ErrorCode,
+    message: ClientMessage,
+    *,
+    scope: ErrorScope = "message",
+) -> None:
+    await connection.send(
+        error_frame(
+            ProtocolError(
+                code,
+                scope=scope,
+                session_id=message.session_id,
+                request_id=message.request_id,
+            )
+        )
+    )
+
+
+async def _run_request(
+    handle: RequestHandle,
+    connection: Connection,
+    sessions: SessionStore,
+    registry: RequestRegistry,
+    session: Session,
+    llm: AsyncLLM,
+    persona: Persona,
+    config: ServiceConfig,
+) -> None:
+    state = handle.state
+    started = time.monotonic()
+    try:
+        messages = build_messages(persona, session, state.user_text)
+        async with asyncio.timeout(config.timeout_seconds):
+            async for chunk in llm.stream(messages):
+                if handle.cancel_requested:
+                    raise asyncio.CancelledError
+                if chunk.text:
+                    seq = state.next_seq
+                    state.next_seq += 1
+                    state.assistant_buffer += chunk.text
+                    sent = await connection.send(
+                        text_delta_frame(state.session_id, state.request_id, seq, chunk.text)
+                    )
+                    if not sent:
+                        raise ConnectionClosed
+                if chunk.emotion is not None:
+                    state.emotion = Emotion.normalize(chunk.emotion).value
+
+        if handle.cancel_requested:
+            raise asyncio.CancelledError
+        if not state.assistant_buffer:
+            raise LLMError("模型未返回内容", code=ErrorCode.INTERNAL_ERROR)
+
+        emotion = Emotion.normalize(state.emotion).value
+        state.emotion = emotion
+        sessions.commit_turn(session, state.request_id, state.user_text, state.assistant_buffer, emotion)
+        handle.mark_terminal("completed")
+        await connection.send(emotion_frame(state.session_id, state.request_id, emotion))
+        await connection.send(done_frame(state.session_id, state.request_id, "completed"))
+        logger.info(
+            "request completed session_id=%s request_id=%s duration_ms=%d",
+            state.session_id,
+            state.request_id,
+            (time.monotonic() - started) * 1000,
+        )
+    except asyncio.CancelledError:
+        if handle.status in TERMINAL_STATUSES:
+            raise
+        sessions.clear_active(session, state.request_id)
+        handle.mark_terminal("cancelled")
+        if handle.cancel_requested and not connection.closed:
+            try:
+                await connection.send(done_frame(state.session_id, state.request_id, "cancelled"))
+            except Exception:
+                logger.debug("发送取消终止帧失败", exc_info=True)
+        logger.info("request cancelled session_id=%s request_id=%s", state.session_id, state.request_id)
+    except TimeoutError:
+        sessions.clear_active(session, state.request_id)
+        handle.mark_terminal("failed", error_code=ErrorCode.MODEL_TIMEOUT.value)
+        if not connection.closed:
+            await connection.send(
+                error_frame(
+                    ProtocolError(
+                        ErrorCode.MODEL_TIMEOUT,
+                        scope="request",
+                        session_id=state.session_id,
+                        request_id=state.request_id,
+                    )
+                )
+            )
+        logger.warning("request timeout session_id=%s request_id=%s", state.session_id, state.request_id)
+    except LLMError as error:
+        sessions.clear_active(session, state.request_id)
+        handle.mark_terminal("failed", error_code=error.code.value)
+        if not connection.closed:
+            await connection.send(
+                error_frame(
+                    ProtocolError(
+                        error.code,
+                        scope="request",
+                        session_id=state.session_id,
+                        request_id=state.request_id,
+                    )
+                )
+            )
+        logger.warning(
+            "request model error session_id=%s request_id=%s code=%s",
+            state.session_id,
+            state.request_id,
+            error.code.value,
+        )
+    except ConnectionClosed:
+        sessions.clear_active(session, state.request_id)
+        handle.mark_terminal("failed", error_code=ErrorCode.INTERNAL_ERROR.value)
+        logger.info("request connection closed session_id=%s request_id=%s", state.session_id, state.request_id)
+    except Exception:
+        logger.exception("request failed session_id=%s request_id=%s", state.session_id, state.request_id)
+        sessions.clear_active(session, state.request_id)
+        handle.mark_terminal("failed", error_code=ErrorCode.INTERNAL_ERROR.value)
+        if not connection.closed:
+            await connection.send(
+                error_frame(
+                    ProtocolError(
+                        ErrorCode.INTERNAL_ERROR,
+                        scope="request",
+                        session_id=state.session_id,
+                        request_id=state.request_id,
+                    )
+                )
+            )
+    finally:
+        registry.remove(handle)
+        connection.owned_requests.discard(handle.key)
+        if handle.state.finished_at is None:
+            handle.mark_terminal(handle.status if handle.status in TERMINAL_STATUSES else "failed")
