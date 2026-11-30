@@ -59,7 +59,7 @@ README.md
 
 ## 后续边界
 
-配置加载、WebSocket、内存会话和 mock 模型接口已实现；真实模型接入（OpenAI 兼容接口）已实现。持久化、文件日志、情绪细化、PyInstaller 打包和 客户端进程集成在后续步骤实施。正式监听和鉴权、后端进程参数和就绪通知仍待确认。正式应用仅由 C++ 客户端启动后端。
+配置加载、WebSocket、内存会话和 mock 模型接口已实现；真实模型接入（OpenAI 兼容接口）、文件日志与情绪输出已实现。持久化、PyInstaller 打包和客户端进程集成在后续步骤实施。正式监听和鉴权、后端进程参数和就绪通知仍待确认。正式应用仅由 C++ 客户端启动后端。
 
 ## 当前执行结果
 
@@ -92,3 +92,11 @@ README.md
 - 请求记录字段：`session_id`、`request_id`、`status`、`error_code`、`duration_ms`、`input_chars`、`usage`，不含对话正文。`LLMChunk` 新增 `usage` 字段；`openai_compat.py` 以 `stream_options={"include_usage": True}` 捕获 token 用量并清洗为三个稳定字段。
 - 不新增配置字段，复用 `[logging].level`；滚动策略为固定默认。
 - 当前 63 项测试及 `pip check` 通过；冒烟验证 `--mock` 下完成/取消各产生一条请求记录、应用事件写入 `ai_service.log`、记录不含正文。
+
+## 2026-11-30 情绪输出（结构化标记 + 规则兜底）
+
+- 采用方案 A：真实模型在回复末尾输出 `[emotion:<neutral|happy|sad|curious>]` 标记。新增 `src/ai_service/llm/emotion.py`：`parse_emotion_marker` 解析并剥离末尾标记，`classify_emotion` 提供规则兜底（自 `MockLLM._emotion` 抽取）。
+- `openai_compat.py` 的 `stream()` 做尾缓冲（末 32 字符暂扣），流结束后解析标记、剥离并补发干净文本，再 yield 情绪块；无合法标记时用 `classify_emotion(用户输入)` 兜底。
+- 情绪来源差异全部收敛在 LLM 适配层，统一通过 `LLMChunk.emotion` 交付；`ws.py` 与协议层零改动。
+- `MockLLM` 改为复用 `classify_emotion`；人格 `default.md` 追加情绪标记输出指令。
+- 当前 95 项测试及 `pip check` 通过；新增标记解析/规则分类单测与尾缓冲/兜底/跨边界 MockTransport 测试。

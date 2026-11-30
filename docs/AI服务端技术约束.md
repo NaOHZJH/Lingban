@@ -126,3 +126,7 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 保留 Python 3.13、FastAPI WebSocket、异步 LLM/TTS、PyInstaller onedir 及用户数据目录分离方案。Qt 6 不作为本项目通信依赖，也不自行实现 WebSocket 握手与分帧。
 
 实施建议、模块边界和验收步骤见 [C++ 客户端通信实施方案](cpp-client-communication.md)。该文中的线程安排、类名、进程管理 API 与具体依赖版本均为实施建议或待确认项，不能视为用户已确认的额外选型。
+
+## 2026-11-30 情绪输出方案确认
+
+用户确认情绪输出采用方案 A（真实模型在回复末尾输出 `[emotion:<neutral|happy|sad|curious>]` 结构化标记）+ 统一接缝 + 规则兜底。服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。情绪来源差异收敛在 LLM 适配层，统一通过 `LLMChunk.emotion` 交付，不改动 WebSocket 与协议 v0.1 语义。此方案为未来切换独立情绪来源（二次分类或专用情绪模型）预留了接缝，但当前不引入额外调用。

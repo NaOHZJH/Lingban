@@ -1,6 +1,6 @@
 # AI 桌宠后端服务
 
-Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化、文件日志、情绪细化和 客户端进程集成尚未实现。
+Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化、PyInstaller 打包和客户端进程集成尚未实现。
 
 技术选型见 [docs/AI服务端技术约束.md](docs/AI服务端技术约束.md)，实施进度见 [docs/python-service-bootstrap.md](docs/python-service-bootstrap.md)。
 
@@ -154,9 +154,9 @@ AGENTS.md                  # 项目执行约定
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）与文件日志/请求记录；不包含持久化存储、情绪细化、PyInstaller 打包和 客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、文件日志/请求记录与情绪输出；不包含持久化存储、PyInstaller 打包和客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪当前由服务端回退为 `neutral`，结构化情绪输出留待后续。后续按情绪与上下文细化、持久化、打包与 客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端 启动；当前尚无打包产物或集成启动命令。
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。后续按上下文细化、持久化、打包与客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端启动；当前尚无打包产物或集成启动命令。
 
 ## 相关文档
 
