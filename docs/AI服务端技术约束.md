@@ -112,3 +112,9 @@ Windows 默认 %LOCALAPPDATA%\DesktopPet，包含 config.toml、logs、data。
 用户已确认以《通信协议》v0.1 和《会话数据结构》v0.1 定稿，作为首周 MVP 的通信与会话基线。消息字段、单会话串行、取消语义和错误码已确认；连接与会话采用方案 A，具体实现约定见协议文档的“定稿记录与实现约定”。
 
 WebSocket 监听、端口发现、鉴权、Sidecar 启动与就绪/退出协议、打包目标架构仍待确认。
+
+## 2026-11-30 真实模型接入确认
+
+用户确认：真实模型走 OpenAI 兼容接口。实现采用 `openai` SDK 的 `AsyncOpenAI` 客户端，`base_url` 指向任意兼容端点（DeepSeek、OpenAI、本地 vLLM/Ollama 等），`model` 与 `api_key` 来自既有配置。该客户端满足异步调用约束：严格异步、流式读取（`stream=True`）、总时长超时（`asyncio.timeout`）与任务取消（`asyncio.CancelledError` 传播并关闭上游流），`max_retries=0` 关闭隐式重试。
+
+本步仅接入真实文本回复；结构化情绪输出尚未实现，情绪沿用“缺失即 `neutral`”，留待情绪模块。`--mock` 为开发调试开关，保留离线无密钥调试，不作为交付能力。

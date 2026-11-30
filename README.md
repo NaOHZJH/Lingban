@@ -1,6 +1,6 @@
 # AI 桌宠后端服务
 
-Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步 mock 模型。真实模型、持久化、文件日志和 Sidecar 集成尚未实现。
+Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化、文件日志、情绪细化和 Sidecar 集成尚未实现。
 
 技术选型见 [docs/AI服务端技术约束.md](docs/AI服务端技术约束.md)，实施进度见 [docs/python-service-bootstrap.md](docs/python-service-bootstrap.md)。
 
@@ -39,6 +39,12 @@ py -3.13 -m venv .venv
 
 `8000` 仅为示例，可替换成其他空闲端口。当前没有默认端口，也没有 `--host` 或自动重载参数；日志直接输出到终端。服务启动后保持该终端运行，在另一个终端执行健康检查。
 
+默认通过 OpenAI 兼容接口调用真实模型（需要有效的配置与密钥）。开发调试或离线验证时可用 `--mock` 改用内置模拟模型，不访问真实模型：
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_service --port 8000 --mock
+```
+
 查看参数帮助：
 
 ```powershell
@@ -73,7 +79,7 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 .\.venv\Scripts\python.exe tools\mock_client.py --url ws://127.0.0.1:8000/ws --text "讲个长故事" --cancel-after 0.05
 ```
 
-模拟客户端依赖开发依赖 `websockets`，运行前先执行 `pip install -e ".[dev]"`。当前服务使用内置 MockLLM，不访问真实模型；回复按固定规则生成。
+模拟客户端依赖开发依赖 `websockets`，运行前先执行 `pip install -e ".[dev]"`。默认服务通过 OpenAI 兼容接口调用真实模型；使用 `--mock` 启动时改用内置 MockLLM，回复按固定规则生成。
 
 ## 测试
 
@@ -96,7 +102,7 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 | 健康检查连接失败 | 检查服务终端是否已退出或报错，确认访问端口与启动参数一致 |
 | WebSocket 连接失败 | 确认服务已启动、URL 端口与 `--port` 一致、路径为 `/ws` |
 | 模拟客户端提示缺少 websockets | 安装开发依赖：`-m pip install -e ".[dev]"` |
-| 回复内容不像真实模型 | 当前使用内置 MockLLM，真实模型尚未接入 |
+| 回复内容不像真实模型 | 确认未使用 `--mock`，且配置的模型地址、模型名和密钥正确 |
 | 修改源码后行为未变化 | 当前不自动重载，停止服务后重新启动 |
 
 ## 目录结构
@@ -133,9 +139,9 @@ AGENTS.md                  # 项目执行约定
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话和 mock 模型；不包含真实模型接入、持久化存储、文件日志、PyInstaller 打包和 Sidecar 集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、WebSocket 通信、内存会话和真实模型调用（OpenAI 兼容接口）；不包含持久化存储、文件日志、情绪细化、PyInstaller 打包和 Sidecar 集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-后续按真实模型异步接入、情绪与上下文细化、取消与异常加固、稳定性和打包逐步补充实现。正式交付计划使用 PyInstaller onedir，由 Tauri 2 Sidecar 启动；当前尚无打包产物或集成启动命令。
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。情绪当前由服务端回退为 `neutral`，结构化情绪输出留待后续。后续按情绪与上下文细化、持久化、文件日志、打包与 Sidecar 集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 Tauri 2 Sidecar 启动；当前尚无打包产物或集成启动命令。
 
 ## 相关文档
 
@@ -164,5 +170,6 @@ AGENTS.md                  # 项目执行约定
 日志和数据目录自动创建并检查可写性；配置对象的 repr 与校验错误不输出密钥。
 
 当前健康检查表示配置、人格资源、目录和会话存储初始化完成，不验证真实模型服务可用性。
-日志仍输出到终端，日志目录仅预备，尚未实现文件日志；当前使用 mock 模型，未接入真实模型；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
+日志仍输出到终端，日志目录仅预备，尚未实现文件日志；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
+真实模型通过配置的 `base_url`、`model`、`api_key` 接入，`--mock` 可切换到内置模拟模型；`base_url` 指向任意 OpenAI 兼容端点（DeepSeek、OpenAI、本地 vLLM/Ollama 等）。
 只读资源路径定位到包内 resources，人格资源已放入；PyInstaller 打包验收尚未进行。

@@ -59,7 +59,7 @@ README.md
 
 ## 后续边界
 
-配置加载、WebSocket、内存会话和 mock 模型接口已实现；真实模型接入、持久化、文件日志、PyInstaller 打包和 Sidecar 集成在后续步骤实施。正式监听和鉴权、Sidecar 参数和就绪通知仍待确认。正式应用仅由 Sidecar 启动后端。
+配置加载、WebSocket、内存会话和 mock 模型接口已实现；真实模型接入（OpenAI 兼容接口）已实现。持久化、文件日志、情绪细化、PyInstaller 打包和 Sidecar 集成在后续步骤实施。正式监听和鉴权、Sidecar 参数和就绪通知仍待确认。正式应用仅由 Sidecar 启动后端。
 
 ## 当前执行结果
 
@@ -75,3 +75,12 @@ README.md
 - 当前 52 项测试及 `pip check` 通过。
 - 真实进程冒烟：uvicorn 启动、HTTP 健康检查 200、模拟客户端完成流式回复和取消；SIGINT 退出码 0、端口可复用。
 - 仍未接入真实模型、持久化、文件日志、PyInstaller 和 Sidecar；交互终端 Ctrl+C 仍待手动验证。
+
+## 2026-11-30 真实模型接入（OpenAI 兼容接口）
+
+- 新增 `openai>=1.40,<2` 运行时依赖，实测安装 1.109.1。
+- 新增 `src/ai_service/llm/openai_compat.py`：`OpenAICompatibleLLM` 实现 `AsyncLLM` 协议，通过 `AsyncOpenAI` 异步流式调用（`stream=True`），把上游 HTTP 状态码映射为协议错误码（429→`RATE_LIMITED`，401/403/404/5xx→`MODEL_UNAVAILABLE`，其余 4xx→`INTERNAL_ERROR`），超时/连接异常分别映射 `MODEL_TIMEOUT`/`MODEL_UNAVAILABLE`；`max_retries=0` 关闭隐式重试。
+- `create_app` 默认构建真实模型；`python -m ai_service --mock` 改回内置 MockLLM，保留离线调试与无密钥开发流程。
+- 异步、流式、超时、取消均已满足技术约束：`AsyncOpenAI` 严格异步；总时长由既有 `asyncio.timeout` 约束；任务取消通过 `_run_request` 的 `asyncio.CancelledError` 传播并在 `finally` 关闭上游流。
+- 情绪本步不接入：真实模型仅产出文本，情绪沿用“缺失即 `neutral`”，结构化情绪输出留待情绪模块。
+- 当前 57 项测试及 `pip check` 通过；新增测试用 `httpx.MockTransport` 无网络覆盖流式解析、空 choices/delta、状态码与超时/连接错误映射。真实进程冒烟验证 `--mock` 启动、健康检查与流式回复；真实模型端点尚未用有效密钥联调。
