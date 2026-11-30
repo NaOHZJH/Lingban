@@ -166,11 +166,11 @@ class SessionStore:
                 del self._sessions[session_id]
 
     def _trim(self, session: Session) -> None:
-        """按轮数与字符数裁剪最早的历史，始终保留最近一轮。"""
+        """删除最早的完整轮次，直到满足轮数与字符硬上限。"""
         # 历史消息成对存储（user+assistant），一次删除最前面一整轮
         while len(session.messages) > self._max_history_turns * 2:
             del session.messages[:2]
-        while self._message_chars(session) > self._max_history_chars and len(session.messages) > 2:
+        while session.messages and self._message_chars(session) > self._max_history_chars:
             del session.messages[:2]
 
     @staticmethod

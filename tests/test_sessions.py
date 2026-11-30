@@ -73,7 +73,7 @@ class SessionStoreTest(unittest.TestCase):
         self.assertEqual([message.content for message in session.messages], ["u2", "a2", "u3", "a3"])
 
     def test_history_trim_keeps_latest_turn(self) -> None:
-        store = make_store(self.clock, max_history_turns=50, max_history_chars=10)
+        store = make_store(self.clock, max_history_turns=50, max_history_chars=12)
         session = store.create("sess_1")
         store.accept_request(session, "req_1")
         store.commit_turn(session, "req_1", "a" * 5, "b" * 5, "neutral")
