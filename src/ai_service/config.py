@@ -9,11 +9,13 @@ from .paths import ServicePaths
 
 
 class ConfigurationError(ValueError):
-    pass
+    """配置缺失、无效或目录不可写时抛出，消息已脱敏不含密钥。"""
 
 
 @dataclass(frozen=True)
 class ServiceConfig:
+    """启动时集中读取的模型与日志配置；api_key 不参与 repr。"""
+
     base_url: str
     model: str
     api_key: str = field(repr=False)
@@ -80,6 +82,7 @@ def load_config(paths: ServicePaths) -> ServiceConfig:
 
 
 def prepare_directories(paths: ServicePaths) -> None:
+    """创建日志与数据目录并检查可写性。"""
     import tempfile
     for directory in (paths.logs, paths.data):
         try:

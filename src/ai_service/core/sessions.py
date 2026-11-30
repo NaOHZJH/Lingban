@@ -5,10 +5,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Literal
 from uuid import uuid4
 
-MAX_SESSIONS = 100
-SESSION_IDLE_SECONDS = 30 * 60
-MAX_HISTORY_TURNS = 50
-MAX_HISTORY_CHARS = 32_768
+# 会话容量与历史裁剪上限，与通信协议 v0.1 一致
+MAX_SESSIONS = 100  # 最大并发会话数
+SESSION_IDLE_SECONDS = 30 * 60  # 空闲会话过期时长
+MAX_HISTORY_TURNS = 50  # 最多保留的对话轮数
+MAX_HISTORY_CHARS = 32_768  # 历史文本总字符上限
 
 MessageRole = Literal["user", "assistant"]
 
@@ -23,6 +24,8 @@ def _utc_now() -> datetime:
 
 @dataclass(slots=True)
 class Message:
+    """一轮已提交的历史消息，user 与 assistant 各占一条。"""
+
     message_id: str
     request_id: str
     role: MessageRole
@@ -33,6 +36,8 @@ class Message:
 
 @dataclass(slots=True)
 class Session:
+    """一个会话的运行时状态与已提交历史。"""
+
     session_id: str
     persona_id: str
     persona_version: str
@@ -44,6 +49,8 @@ class Session:
 
 
 class SessionStore:
+    """进程内存会话存储；重启后清空（首阶段实现）。"""
+
     def __init__(
         self,
         *,
@@ -68,10 +75,12 @@ class SessionStore:
         return len(self._sessions)
 
     def get(self, session_id: str) -> Session | None:
+        """获取会话，返回前先清理过期会话。"""
         self._prune()
         return self._sessions.get(session_id)
 
     def create(self, session_id: str) -> Session:
+        """创建会话；容量满时驱逐最久未活动的空闲会话。"""
         self._prune()
         if session_id in self._sessions:
             raise ValueError(f"会话已存在：{session_id}")
@@ -79,6 +88,7 @@ class SessionStore:
             idle = [s for s in self._sessions.values() if s.active_request_id is None]
             if not idle:
                 raise SessionCapacityError
+            # 无空闲会话可驱逐时拒绝；否则淘汰最久未活动的一个
             victim = min(idle, key=lambda session: session.updated_at)
             del self._sessions[victim.session_id]
 
@@ -94,6 +104,7 @@ class SessionStore:
         return session
 
     def accept_request(self, session: Session, request_id: str) -> None:
+        """登记一个新请求为该会话的在途请求。"""
         if request_id in session.used_request_ids:
             raise ValueError(f"请求 ID 已使用：{request_id}")
         if session.active_request_id is not None:
@@ -110,6 +121,7 @@ class SessionStore:
         assistant_text: str,
         emotion: str,
     ) -> None:
+        """成功完成后整轮提交用户与助手消息，并裁剪历史。"""
         if session.active_request_id != request_id:
             raise ValueError("请求不是该会话的在途请求")
         now = self._clock()
@@ -137,20 +149,25 @@ class SessionStore:
         self._trim(session)
 
     def clear_active(self, session: Session, request_id: str) -> None:
+        """清除在途请求标记（取消/失败时，本轮不进入历史）。"""
         if session.active_request_id == request_id:
             session.active_request_id = None
         session.updated_at = self._clock()
 
     def clear(self) -> None:
+        """清空全部会话（服务关闭时调用）。"""
         self._sessions.clear()
 
     def _prune(self) -> None:
+        """删除超过空闲时长且无在途请求的会话。"""
         cutoff = self._clock() - timedelta(seconds=self._idle_seconds)
         for session_id, session in list(self._sessions.items()):
             if session.active_request_id is None and session.updated_at < cutoff:
                 del self._sessions[session_id]
 
     def _trim(self, session: Session) -> None:
+        """按轮数与字符数裁剪最早的历史，始终保留最近一轮。"""
+        # 历史消息成对存储（user+assistant），一次删除最前面一整轮
         while len(session.messages) > self._max_history_turns * 2:
             del session.messages[:2]
         while self._message_chars(session) > self._max_history_chars and len(session.messages) > 2:

@@ -108,6 +108,7 @@ async def _handle_user_message(
     persona: Persona,
     config: ServiceConfig,
 ) -> None:
+    """接收 user_message：校验会话与请求 ID，创建生成任务。"""
     session = sessions.get(message.session_id)
 
     if session is not None and message.request_id in session.used_request_ids:
@@ -149,6 +150,7 @@ async def _handle_cancel(
     sessions: SessionStore,
     registry: RequestRegistry,
 ) -> None:
+    """接收 cancel：按 (session_id, request_id) 定位并取消在途请求。"""
     session = sessions.get(message.session_id)
     if session is None:
         await _send_error(connection, ErrorCode.REQUEST_NOT_FOUND, message)
@@ -172,6 +174,7 @@ async def _send_error(
     *,
     scope: ErrorScope = "message",
 ) -> None:
+    """向连接发送一条消息级或请求级 error 帧。"""
     await connection.send(
         error_frame(
             ProtocolError(
@@ -194,6 +197,7 @@ async def _run_request(
     persona: Persona,
     config: ServiceConfig,
 ) -> None:
+    """执行一次生成：组装上下文、流式产出并提交历史，处理各终态。"""
     state = handle.state
     started = time.monotonic()
     usage: dict[str, int] | None = None

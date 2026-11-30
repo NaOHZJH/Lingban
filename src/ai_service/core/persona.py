@@ -13,6 +13,8 @@ PERSONA_VERSION = "1"
 
 @dataclass(frozen=True, slots=True)
 class Persona:
+    """固定人格：标识、版本与作为 system 提示的正文。"""
+
     persona_id: str
     version: str
     system_prompt: str

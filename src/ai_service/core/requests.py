@@ -19,6 +19,8 @@ class ConnectionClosed(Exception):
 
 @dataclass(slots=True)
 class Connection:
+    """一条 WebSocket 连接及其归属的请求，负责串行安全地发送帧。"""
+
     websocket: WebSocket
     connection_id: str = field(default_factory=lambda: f"conn_{uuid4().hex}")
     closed: bool = False
@@ -41,6 +43,8 @@ class Connection:
 
 @dataclass(slots=True)
 class RequestState:
+    """一个生成请求的运行状态，仅服务端内部使用。"""
+
     session_id: str
     request_id: str
     user_text: str
@@ -55,6 +59,8 @@ class RequestState:
 
 @dataclass(slots=True)
 class RequestHandle:
+    """请求句柄：关联状态、归属连接与异步任务，驱动取消。"""
+
     session: Session
     state: RequestState
     connection_id: str
@@ -78,6 +84,8 @@ class RequestHandle:
 
 
 class RequestRegistry:
+    """在途请求注册表，支持按请求或按连接取消。"""
+
     def __init__(self) -> None:
         self._handles: dict[tuple[str, str], RequestHandle] = {}
 

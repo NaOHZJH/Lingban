@@ -8,10 +8,11 @@ from typing import Any
 
 from .errors import ErrorCode, ProtocolError, is_retryable
 
+# 协议版本与资源上限，与通信协议 v0.1 一致
 PROTOCOL_VERSION = "0.1"
-MAX_TEXT_CHARS = 8_000
-MAX_ID_CHARS = 64
-MAX_WS_FRAME_BYTES = 64 * 1024
+MAX_TEXT_CHARS = 8_000  # user_message.text 去首尾空白后的字符上限
+MAX_ID_CHARS = 64  # session_id / request_id 长度上限
+MAX_WS_FRAME_BYTES = 64 * 1024  # WebSocket 单帧字节上限
 
 _ID_PATTERN = re.compile(rf"^[A-Za-z0-9_-]{{1,{MAX_ID_CHARS}}}$")
 _REQUIRED_FIELDS = {"protocol_version", "session_id", "request_id", "type", "payload"}
@@ -95,6 +96,7 @@ def parse_client_message(raw: str) -> ClientMessage:
             code=ErrorCode.UNSUPPORTED_VERSION,
         )
 
+    # 顶层字段必须恰好等于公共字段集合，缺失或存在未知字段均拒绝
     if set(data) != _REQUIRED_FIELDS:
         raise _invalid(session_id=session_id, request_id=request_id, message="字段缺失或存在未知字段")
 
@@ -138,6 +140,7 @@ def parse_client_message(raw: str) -> ClientMessage:
 
 
 def text_delta_frame(session_id: str, request_id: str, seq: int, text: str) -> dict[str, Any]:
+    """构造 text_delta 帧，seq 从 0 连续递增。"""
     return {
         "protocol_version": PROTOCOL_VERSION,
         "session_id": session_id,
@@ -148,6 +151,7 @@ def text_delta_frame(session_id: str, request_id: str, seq: int, text: str) -> d
 
 
 def emotion_frame(session_id: str, request_id: str, emotion: str) -> dict[str, Any]:
+    """构造 emotion 帧，value 为情绪枚举值。"""
     return {
         "protocol_version": PROTOCOL_VERSION,
         "session_id": session_id,
@@ -158,6 +162,7 @@ def emotion_frame(session_id: str, request_id: str, emotion: str) -> dict[str, A
 
 
 def done_frame(session_id: str, request_id: str, status: str) -> dict[str, Any]:
+    """构造 done 帧，status 为 completed 或 cancelled。"""
     return {
         "protocol_version": PROTOCOL_VERSION,
         "session_id": session_id,
@@ -168,6 +173,7 @@ def done_frame(session_id: str, request_id: str, status: str) -> dict[str, Any]:
 
 
 def error_frame(error: ProtocolError) -> dict[str, Any]:
+    """构造 error 帧；不可得的 ID 为 null，retryable/scope 由错误码决定。"""
     return {
         "protocol_version": PROTOCOL_VERSION,
         "session_id": error.session_id,
