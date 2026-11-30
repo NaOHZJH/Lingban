@@ -44,13 +44,22 @@ def configure_logging(paths: ServicePaths, level: str) -> list[tuple[str, loggin
     app_handler.setFormatter(logging.Formatter(_TEXT_FORMAT))
     app_logger.addHandler(app_handler)
 
-    request_logger.setLevel(level)
-    request_logger.propagate = False
-    request_handler = RotatingFileHandler(
-        request_file, maxBytes=_MAX_BYTES, backupCount=_BACKUP_COUNT, encoding="utf-8"
-    )
-    request_handler.setFormatter(logging.Formatter("%(message)s"))
-    request_logger.addHandler(request_handler)
+    request_handler = None
+    try:
+        request_handler = RotatingFileHandler(
+            request_file, maxBytes=_MAX_BYTES, backupCount=_BACKUP_COUNT, encoding="utf-8"
+        )
+        request_handler.setFormatter(logging.Formatter("%(message)s"))
+        request_logger.setLevel(level)
+        request_logger.propagate = False
+        request_logger.addHandler(request_handler)
+    except Exception:
+        # 第二个 handler 创建失败时回滚已挂载的 handler，避免泄漏文件句柄
+        if request_handler is not None:
+            request_handler.close()
+        app_logger.removeHandler(app_handler)
+        app_handler.close()
+        raise
 
     return [
         (app_logger.name, app_handler),
