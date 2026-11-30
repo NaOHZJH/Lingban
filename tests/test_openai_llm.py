@@ -1,0 +1,153 @@
+"""OpenAI 兼容模型接入测试（httpx MockTransport，无网络）。"""
+
+import json
+import unittest
+
+import httpx
+from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
+
+from ai_service.config import ServiceConfig
+from ai_service.llm.base import ChatMessage, LLMError
+from ai_service.llm.openai_compat import OpenAICompatibleLLM
+from ai_service.protocol.errors import ErrorCode
+
+BASE_URL = "https://test.invalid/v1"
+
+
+def make_config() -> ServiceConfig:
+    return ServiceConfig(base_url=BASE_URL, model="test-model", api_key="secret")
+
+
+def _delta(i: int, content: str) -> str:
+    return (
+        f'data: {{"id":"c{i}","object":"chat.completion.chunk","created":0,'
+        f'"model":"test-model","choices":[{{"index":0,"delta":{{"content":"{content}"}},'
+        f'"finish_reason":null}}]}}\n\n'
+    )
+
+
+def sse(*contents: str) -> bytes:
+    body = "".join(_delta(i, text) for i, text in enumerate(contents)) + "data: [DONE]\n\n"
+    return body.encode("utf-8")
+
+
+class _RaisingCompletions:
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    async def create(self, **kwargs):
+        raise self._exc
+
+
+class _RaisingChat:
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    @property
+    def completions(self):
+        return _RaisingCompletions(self._exc)
+
+
+class _RaisingClient:
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    @property
+    def chat(self):
+        return _RaisingChat(self._exc)
+
+
+class OpenAICompatibleLLMTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self._clients: list[AsyncOpenAI] = []
+
+    async def asyncTearDown(self) -> None:
+        for client in self._clients:
+            await client.close()
+
+    def _client(self, handler) -> AsyncOpenAI:
+        transport = httpx.MockTransport(handler)
+        http_client = httpx.AsyncClient(transport=transport)
+        client = AsyncOpenAI(api_key="secret", base_url=BASE_URL, http_client=http_client)
+        self._clients.append(client)
+        return client
+
+    async def test_streams_text_deltas_and_forwards_request(self) -> None:
+        captured: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(json.loads(request.read()))
+            return httpx.Response(
+                200,
+                content=sse("你", "好", "呀"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+        chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "你好")])]
+        self.assertEqual([chunk.text for chunk in chunks], ["你", "好", "呀"])
+
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0]["model"], "test-model")
+        self.assertEqual(captured[0]["messages"], [{"role": "user", "content": "你好"}])
+        self.assertTrue(captured[0]["stream"])
+
+    async def test_skips_empty_choices_and_empty_delta(self) -> None:
+        body = (
+            _delta(0, "只有这一段")
+            + 'data: {"id":"c1","object":"chat.completion.chunk","created":0,'
+            '"model":"test-model","choices":[]}\n\n'
+            + 'data: {"id":"c2","object":"chat.completion.chunk","created":0,'
+            '"model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+            + "data: [DONE]\n\n"
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=body.encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+        chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "x")])]
+        self.assertEqual([chunk.text for chunk in chunks], ["只有这一段"])
+
+    async def test_maps_status_errors(self) -> None:
+        cases = {
+            400: ErrorCode.INTERNAL_ERROR,
+            401: ErrorCode.MODEL_UNAVAILABLE,
+            403: ErrorCode.MODEL_UNAVAILABLE,
+            404: ErrorCode.MODEL_UNAVAILABLE,
+            422: ErrorCode.INTERNAL_ERROR,
+            429: ErrorCode.RATE_LIMITED,
+            500: ErrorCode.MODEL_UNAVAILABLE,
+        }
+        for status, expected in cases.items():
+            with self.subTest(status=status):
+                def handler(request: httpx.Request, status: int = status) -> httpx.Response:
+                    return httpx.Response(status, json={"error": {"message": "boom"}})
+
+                llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+                with self.assertRaises(LLMError) as caught:
+                    async for _ in llm.stream([ChatMessage("user", "hi")]):
+                        pass
+                self.assertEqual(caught.exception.code, expected)
+
+    async def test_maps_timeout_and_connection_errors(self) -> None:
+        request = httpx.Request("POST", f"{BASE_URL}/chat/completions")
+        cases = [
+            (APITimeoutError(request=request), ErrorCode.MODEL_TIMEOUT),
+            (APIConnectionError(request=request), ErrorCode.MODEL_UNAVAILABLE),
+        ]
+        for exc, expected in cases:
+            with self.subTest(exc=type(exc).__name__):
+                llm = OpenAICompatibleLLM(make_config(), client=_RaisingClient(exc))
+                with self.assertRaises(LLMError) as caught:
+                    async for _ in llm.stream([ChatMessage("user", "hi")]):
+                        pass
+                self.assertEqual(caught.exception.code, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

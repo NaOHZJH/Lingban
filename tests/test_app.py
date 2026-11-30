@@ -9,6 +9,7 @@ from test_config import VALID
 import unittest
 
 from ai_service.app import create_app
+from ai_service.llm.openai_compat import OpenAICompatibleLLM
 
 
 async def asgi_get(app, path: str) -> tuple[int, bytes]:
@@ -67,6 +68,10 @@ class HealthTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(200, status)
             self.assertEqual({"status": "ok"}, json.loads(body))
         self.assertFalse(self.app.state.ready)
+
+    async def test_default_llm_is_openai_compatible(self) -> None:
+        async with self.app.router.lifespan_context(self.app):
+            self.assertIsInstance(self.app.state.llm, OpenAICompatibleLLM)
 
 
 if __name__ == "__main__":
