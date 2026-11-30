@@ -113,6 +113,28 @@ class OpenAICompatibleLLMTest(unittest.IsolatedAsyncioTestCase):
         chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "x")])]
         self.assertEqual([chunk.text for chunk in chunks], ["只有这一段"])
 
+    async def test_captures_usage_from_final_chunk(self) -> None:
+        body = (
+            _delta(0, "你好")
+            + 'data: {"id":"c1","object":"chat.completion.chunk","created":0,'
+            '"model":"test-model","choices":[],'
+            '"usage":{"prompt_tokens":11,"completion_tokens":3,"total_tokens":14}}\n\n'
+            + "data: [DONE]\n\n"
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=body.encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+        chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "x")])]
+        self.assertEqual([chunk.text for chunk in chunks if chunk.text is not None], ["你好"])
+        usages = [chunk.usage for chunk in chunks if chunk.usage is not None]
+        self.assertEqual(usages, [{"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14}])
+
     async def test_maps_status_errors(self) -> None:
         cases = {
             400: ErrorCode.INTERNAL_ERROR,

@@ -1,5 +1,6 @@
 """WebSocket 端到端测试。"""
 
+import json
 import tempfile
 import time
 import unittest
@@ -298,6 +299,47 @@ class WebSocketTest(unittest.TestCase):
             self.assertIsNotNone(session)
             self.assertIsNone(session.active_request_id)
             self.assertEqual(session.messages, [])
+
+    def _request_records(self) -> list[dict]:
+        path = Path(self.temp.name) / "logs" / "requests.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").strip().splitlines()]
+
+    def test_completed_request_record_has_no_content(self) -> None:
+        secret_input = "用户秘密输入ABC"
+        secret_reply = "助手秘密回复XYZ"
+        with self.client_for(TextOnlyLLM(secret_reply)) as (app, client):
+            with client.websocket_connect("/ws") as websocket:
+                websocket.send_json(user_frame(secret_input))
+                self.receive_terminal(websocket)
+
+        records = self._request_records()
+        self.assertTrue(records)
+        record = records[-1]
+        self.assertEqual(record["session_id"], "sess_1")
+        self.assertEqual(record["request_id"], "req_1")
+        self.assertEqual(record["status"], "completed")
+        self.assertIsNone(record["error_code"])
+        self.assertIsNone(record["usage"])
+        self.assertIsInstance(record["duration_ms"], int)
+        self.assertEqual(record["input_chars"], len(secret_input))
+
+        raw = (Path(self.temp.name) / "logs" / "requests.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn(secret_input, raw)
+        self.assertNotIn(secret_reply, raw)
+
+    def test_failed_request_record(self) -> None:
+        config = VALID + "timeout_seconds=0.05\n"
+        with self.client_for(MockLLM(delay=0.2), config) as (app, client):
+            with client.websocket_connect("/ws") as websocket:
+                websocket.send_json(user_frame("会超时"))
+                self.receive_terminal(websocket)
+
+        records = self._request_records()
+        self.assertTrue(records)
+        self.assertEqual(records[-1]["status"], "failed")
+        self.assertEqual(records[-1]["error_code"], "MODEL_TIMEOUT")
 
 
 if __name__ == "__main__":
