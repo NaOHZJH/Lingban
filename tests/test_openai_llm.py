@@ -10,6 +10,7 @@ from ai_service.config import ServiceConfig
 from ai_service.llm.base import ChatMessage, LLMError
 from ai_service.llm.openai_compat import OpenAICompatibleLLM
 from ai_service.protocol.errors import ErrorCode
+from ai_service.protocol.models import Emotion
 
 BASE_URL = "https://test.invalid/v1"
 
@@ -19,9 +20,10 @@ def make_config() -> ServiceConfig:
 
 
 def _delta(i: int, content: str) -> str:
+    content_json = json.dumps(content, ensure_ascii=False)
     return (
         f'data: {{"id":"c{i}","object":"chat.completion.chunk","created":0,'
-        f'"model":"test-model","choices":[{{"index":0,"delta":{{"content":"{content}"}},'
+        f'"model":"test-model","choices":[{{"index":0,"delta":{{"content":{content_json}}},'
         f'"finish_reason":null}}]}}\n\n'
     )
 
@@ -85,7 +87,10 @@ class OpenAICompatibleLLMTest(unittest.IsolatedAsyncioTestCase):
 
         llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
         chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "你好")])]
-        self.assertEqual([chunk.text for chunk in chunks], ["你", "好", "呀"])
+        texts = [chunk.text for chunk in chunks if chunk.text is not None]
+        self.assertEqual(texts, ["你好呀"])
+        emotions = [chunk.emotion for chunk in chunks if chunk.emotion is not None]
+        self.assertEqual(emotions, [Emotion.NEUTRAL])
 
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0]["model"], "test-model")
@@ -111,7 +116,8 @@ class OpenAICompatibleLLMTest(unittest.IsolatedAsyncioTestCase):
 
         llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
         chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "x")])]
-        self.assertEqual([chunk.text for chunk in chunks], ["只有这一段"])
+        texts = [chunk.text for chunk in chunks if chunk.text is not None]
+        self.assertEqual(texts, ["只有这一段"])
 
     async def test_captures_usage_from_final_chunk(self) -> None:
         body = (
@@ -134,6 +140,68 @@ class OpenAICompatibleLLMTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([chunk.text for chunk in chunks if chunk.text is not None], ["你好"])
         usages = [chunk.usage for chunk in chunks if chunk.usage is not None]
         self.assertEqual(usages, [{"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14}])
+
+    async def test_strips_trailing_emotion_marker(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=sse("今天好", "开心", "\n[emotion:", "happy]"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+        chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "今天好开心")])]
+        texts = "".join(chunk.text for chunk in chunks if chunk.text is not None)
+        emotions = [chunk.emotion for chunk in chunks if chunk.emotion is not None]
+        self.assertEqual(texts, "今天好开心")
+        self.assertEqual(emotions, [Emotion.HAPPY])
+
+    async def test_no_marker_uses_rule_fallback(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=sse("好呀", "没问题"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+        chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "我很难过")])]
+        texts = "".join(chunk.text for chunk in chunks if chunk.text is not None)
+        emotions = [chunk.emotion for chunk in chunks if chunk.emotion is not None]
+        self.assertEqual(texts, "好呀没问题")
+        self.assertEqual(emotions, [Emotion.SAD])
+
+    async def test_invalid_marker_kept_as_text(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=sse("回复", "[emotion:angry]"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+        chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "你好")])]
+        texts = "".join(chunk.text for chunk in chunks if chunk.text is not None)
+        emotions = [chunk.emotion for chunk in chunks if chunk.emotion is not None]
+        self.assertEqual(texts, "回复[emotion:angry]")
+        self.assertEqual(emotions, [Emotion.NEUTRAL])
+
+    async def test_long_reply_strips_marker_across_buffer(self) -> None:
+        long_text = "这是一个很长的回复内容用来测试尾缓冲。" * 4
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=sse(long_text, "[emotion:happy]"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(), client=self._client(handler))
+        chunks = [chunk async for chunk in llm.stream([ChatMessage("user", "你好")])]
+        texts = "".join(chunk.text for chunk in chunks if chunk.text is not None)
+        emotions = [chunk.emotion for chunk in chunks if chunk.emotion is not None]
+        self.assertEqual(texts, long_text)
+        self.assertEqual(emotions, [Emotion.HAPPY])
 
     async def test_maps_status_errors(self) -> None:
         cases = {
