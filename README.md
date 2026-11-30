@@ -88,9 +88,20 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 .\.venv\Scripts\python.exe -m pip check
 ```
 
-测试覆盖：配置加载与路径、协议解析与错误帧、内存会话与历史裁剪、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、非法启动参数非零退出。
+测试覆盖：配置加载与路径、协议解析与错误帧、内存会话与历史裁剪、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、非法启动参数非零退出、文件日志与请求记录、真实模型流式与用量捕获。
 
-当前 52 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、端口占用时非零退出、Uvicorn 正常关闭及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
+当前 63 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、端口占用时非零退出、Uvicorn 正常关闭及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
+
+## 日志与请求记录
+
+服务启动后在用户数据目录的 `logs/` 下写两个文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `ai_service.log` | 应用事件日志（纯文本，带时间/级别/来源），滚动 5MB × 3 份 |
+| `requests.jsonl` | 每个请求一条 JSON 记录，仅元数据，不含对话正文 |
+
+请求记录字段：`session_id`、`request_id`、`status`（completed/cancelled/failed）、`error_code`、`duration_ms`、`input_chars`、`usage`（token 用量，端点不支持时为 `null`）。默认不记录完整对话内容。日志级别复用配置的 `[logging].level`；滚动大小与备份数为固定默认值，暂不支持配置。
 
 ## 常见问题
 
@@ -114,12 +125,14 @@ src/ai_service/
   app.py                   # 应用工厂、生命周期、HTTP/WebSocket 接入
   config.py                # TOML 配置加载
   paths.py                 # 用户路径与资源路径
+  logging_setup.py         # 文件日志与请求记录
   api/ws.py                # WebSocket 端点与请求任务
   core/persona.py          # 人格加载与上下文组装
   core/requests.py         # 连接、请求注册与取消
   core/sessions.py         # 内存会话与历史裁剪
   llm/base.py              # 异步 LLM 接口
   llm/mock.py              # 模拟模型
+  llm/openai_compat.py     # OpenAI 兼容真实模型接入
   protocol/errors.py       # 错误码
   protocol/models.py       # 协议解析与帧构造
   resources/persona/default.md
@@ -129,6 +142,8 @@ tests/
   test_app.py              # 健康检查及生命周期
   test_cli.py              # 启动参数与退出码
   test_config.py           # 配置与路径
+  test_logging.py          # 文件日志与请求记录
+  test_openai_llm.py       # 真实模型接入
   test_protocol.py         # 协议解析与帧
   test_sessions.py         # 会话、历史与人格
   test_ws.py               # WebSocket 端到端
@@ -139,9 +154,9 @@ AGENTS.md                  # 项目执行约定
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话和真实模型调用（OpenAI 兼容接口）；不包含持久化存储、文件日志、情绪细化、PyInstaller 打包和 Sidecar 集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）与文件日志/请求记录；不包含持久化存储、情绪细化、PyInstaller 打包和 Sidecar 集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。情绪当前由服务端回退为 `neutral`，结构化情绪输出留待后续。后续按情绪与上下文细化、持久化、文件日志、打包与 Sidecar 集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 Tauri 2 Sidecar 启动；当前尚无打包产物或集成启动命令。
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪当前由服务端回退为 `neutral`，结构化情绪输出留待后续。后续按情绪与上下文细化、持久化、打包与 Sidecar 集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 Tauri 2 Sidecar 启动；当前尚无打包产物或集成启动命令。
 
 ## 相关文档
 
@@ -170,6 +185,6 @@ AGENTS.md                  # 项目执行约定
 日志和数据目录自动创建并检查可写性；配置对象的 repr 与校验错误不输出密钥。
 
 当前健康检查表示配置、人格资源、目录和会话存储初始化完成，不验证真实模型服务可用性。
-日志仍输出到终端，日志目录仅预备，尚未实现文件日志；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
+日志同时输出到终端与 `logs/` 文件（`ai_service.log` 应用事件 + `requests.jsonl` 请求记录，详见「日志与请求记录」）；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
 真实模型通过配置的 `base_url`、`model`、`api_key` 接入，`--mock` 可切换到内置模拟模型；`base_url` 指向任意 OpenAI 兼容端点（DeepSeek、OpenAI、本地 vLLM/Ollama 等）。
 只读资源路径定位到包内 resources，人格资源已放入；PyInstaller 打包验收尚未进行。

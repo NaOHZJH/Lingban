@@ -84,3 +84,11 @@ README.md
 - 异步、流式、超时、取消均已满足技术约束：`AsyncOpenAI` 严格异步；总时长由既有 `asyncio.timeout` 约束；任务取消通过 `_run_request` 的 `asyncio.CancelledError` 传播并在 `finally` 关闭上游流。
 - 情绪本步不接入：真实模型仅产出文本，情绪沿用“缺失即 `neutral`”，结构化情绪输出留待情绪模块。
 - 当前 57 项测试及 `pip check` 通过；新增测试用 `httpx.MockTransport` 无网络覆盖流式解析、空 choices/delta、状态码与超时/连接错误映射。真实进程冒烟验证 `--mock` 启动、健康检查与流式回复；真实模型端点已由用户用有效密钥联调通过（2026-11-30）。
+
+## 2026-11-30 文件日志与请求记录
+
+- 新增 `src/ai_service/logging_setup.py`：`configure_logging` 给 `ai_service` logger 挂滚动文件 handler（`logs/ai_service.log`，5MB×3），新建 `ai_service.request` logger（`propagate=False`）写结构化请求记录到 `logs/requests.jsonl`；`close_logging` 在生命周期退出时关闭并移除 handler；`request_log` 写一行 JSON 元数据。
+- `app.py` lifespan 启动时 `configure_logging`、退出时 `close_logging`，替换原先内联的 `setLevel`。
+- 请求记录字段：`session_id`、`request_id`、`status`、`error_code`、`duration_ms`、`input_chars`、`usage`，不含对话正文。`LLMChunk` 新增 `usage` 字段；`openai_compat.py` 以 `stream_options={"include_usage": True}` 捕获 token 用量并清洗为三个稳定字段。
+- 不新增配置字段，复用 `[logging].level`；滚动策略为固定默认。
+- 当前 63 项测试及 `pip check` 通过；冒烟验证 `--mock` 下完成/取消各产生一条请求记录、应用事件写入 `ai_service.log`、记录不含正文。
