@@ -40,12 +40,18 @@ class OpenAICompatibleLLM:
 
     def __init__(self, config: ServiceConfig, *, client: AsyncOpenAI | None = None) -> None:
         self._model = config.model
+        self._owns_client = client is None
         self._client = client or AsyncOpenAI(
             base_url=config.base_url,
             api_key=config.api_key,
             timeout=config.timeout_seconds,
             max_retries=0,
         )
+
+    async def aclose(self) -> None:
+        """关闭自身创建的客户端；注入的客户端由调用方负责关闭。"""
+        if self._owns_client:
+            await self._client.close()
 
     async def stream(self, messages: list[ChatMessage]) -> AsyncIterator[LLMChunk]:
         payload = [{"role": message.role, "content": message.content} for message in messages]
