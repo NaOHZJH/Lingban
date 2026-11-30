@@ -51,7 +51,14 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     logger.info("ws connected connection_id=%s", connection.connection_id)
     try:
         while True:
-            raw = await websocket.receive_text()
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(message.get("code", 1000))
+            if "text" not in message:
+                # 二进制帧没有 text 字段；协议只接受文本帧，按受控关闭处理
+                await websocket.close(code=1003, reason="仅支持文本帧")
+                break
+            raw = message["text"]
             if len(raw.encode("utf-8")) > MAX_WS_FRAME_BYTES:
                 await websocket.close(code=1009, reason="消息过大")
                 break

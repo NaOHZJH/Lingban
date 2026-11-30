@@ -75,7 +75,7 @@ def parse_client_message(raw: str) -> ClientMessage:
     """解析并校验客户端文本帧；无法解析时抛出 ProtocolError。"""
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeError):
+    except (json.JSONDecodeError, UnicodeError, RecursionError):
         raise _invalid(message="无法解析 JSON") from None
 
     if not isinstance(data, dict):
