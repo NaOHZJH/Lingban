@@ -1,0 +1,194 @@
+# AI 桌宠后端服务
+
+Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化、文件日志、情绪细化和 客户端进程集成尚未实现。
+
+技术选型见 [docs/AI服务端技术约束.md](docs/AI服务端技术约束.md)，实施进度见 [docs/python-service-bootstrap.md](docs/python-service-bootstrap.md)。
+
+## 环境与安装
+
+以下命令适用于 Windows PowerShell，均在仓库根目录执行。开发使用 Python 3.13，本次复验为 3.13.18。安装依赖需要访问可用的 Python 包索引；启动前需要按下文“配置与路径”准备配置文件。
+
+首次安装（无需激活虚拟环境）：
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
+```
+
+需要运行测试或模拟客户端时，安装开发依赖：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+已有 `.venv` 时可跳过创建步骤。虚拟环境只存在于本机，不纳入版本控制。若系统没有 `py` 命令，可在确认 `python --version` 为 3.13 后使用 `python -m venv .venv`。
+
+依赖版本约束在 `pyproject.toml` 中声明，使用 setuptools 构建、pip 安装。`-e` 为可编辑安装，修改源码后重启服务即可生效；依赖声明变化后需重新安装。当前未锁定全部依赖版本，安装结果可能随时间变化。
+
+## 开发调试启动
+
+必须显式指定端口，服务固定监听 `127.0.0.1`：
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_service --port 8000
+```
+
+- 缺少 `--port`、端口不是整数或超出 1–65535：argparse 输出错误并以状态码 2 退出。
+- 端口被占用或启动初始化失败：uvicorn 输出错误并以非零状态码退出。
+- 按 Ctrl+C 正常退出，生命周期清理执行并释放端口。
+
+`8000` 仅为示例，可替换成其他空闲端口。当前没有默认端口，也没有 `--host` 或自动重载参数；日志直接输出到终端。服务启动后保持该终端运行，在另一个终端执行健康检查。
+
+默认通过 OpenAI 兼容接口调用真实模型（需要有效的配置与密钥）。开发调试或离线验证时可用 `--mock` 改用内置模拟模型，不访问真实模型：
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_service --port 8000 --mock
+```
+
+查看参数帮助：
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_service --help
+```
+
+如果希望使用简短的 `python` 命令，可先执行 `.\.venv\Scripts\Activate.ps1`。若 PowerShell 阻止激活脚本，直接使用上面的完整解释器路径即可，无需修改执行策略。
+
+这一启动方式仅用于开发调试；正式应用中后端进程只由 C++ 客户端作为独立子进程 启动。
+
+## 健康检查
+
+```powershell
+curl.exe -i http://127.0.0.1:8000/health
+```
+
+- 服务就绪：`200`，响应体 `{"status":"ok"}`。
+- 应用未就绪时返回 `503`；正常服务器会等待 lifespan 启动完成后再接收请求。
+
+该检查表示配置、人格资源、目录和会话存储初始化完成，不代表真实模型服务可用。
+
+FastAPI 接口文档位于 `http://127.0.0.1:8000/docs`，当前 HTTP 接口只有健康检查；WebSocket 端点为 `/ws`。若启动时使用其他端口，相应替换访问地址中的端口。应用启动时将就绪状态设为真，退出时在生命周期清理中复位。
+
+## WebSocket 与模拟客户端
+
+WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消和错误语义见 [通信协议 v0.1](docs/communication-protocol.md)。
+
+开发用模拟客户端（仅用于调试，不进入交付产物）：
+
+```powershell
+.\.venv\Scripts\python.exe tools\mock_client.py --url ws://127.0.0.1:8000/ws --text "你好"
+.\.venv\Scripts\python.exe tools\mock_client.py --url ws://127.0.0.1:8000/ws --text "讲个长故事" --cancel-after 0.05
+```
+
+模拟客户端依赖开发依赖 `websockets`，运行前先执行 `pip install -e ".[dev]"`。默认服务通过 OpenAI 兼容接口调用真实模型；使用 `--mock` 启动时改用内置 MockLLM，回复按固定规则生成。
+
+## 测试
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pip check
+```
+
+测试覆盖：配置加载与路径、协议解析与错误帧、内存会话与历史裁剪、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、非法启动参数非零退出、文件日志与请求记录、真实模型流式与用量捕获。
+
+当前 63 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、端口占用时非零退出、Uvicorn 正常关闭及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
+
+## 日志与请求记录
+
+服务启动后在用户数据目录的 `logs/` 下写两个文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `ai_service.log` | 应用事件日志（纯文本，带时间/级别/来源），滚动 5MB × 3 份 |
+| `requests.jsonl` | 每个请求一条 JSON 记录，仅元数据，不含对话正文 |
+
+请求记录字段：`session_id`、`request_id`、`status`（completed/cancelled/failed）、`error_code`、`duration_ms`、`input_chars`、`usage`（token 用量，端点不支持时为 `null`）。默认不记录完整对话内容。日志级别复用配置的 `[logging].level`；滚动大小与备份数为固定默认值，暂不支持配置。
+
+## 常见问题
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 提示找不到 `ai_service` 或依赖 | 使用项目 `.venv` 的解释器，重新执行 `-m pip install -e .` |
+| 提示必须提供 `--port` | 启动时显式指定端口，例如 `--port 8000` |
+| 端口已被占用 | 更换空闲端口，并同步修改健康检查地址 |
+| 健康检查连接失败 | 检查服务终端是否已退出或报错，确认访问端口与启动参数一致 |
+| WebSocket 连接失败 | 确认服务已启动、URL 端口与 `--port` 一致、路径为 `/ws` |
+| 模拟客户端提示缺少 websockets | 安装开发依赖：`-m pip install -e ".[dev]"` |
+| 回复内容不像真实模型 | 确认未使用 `--mock`，且配置的模型地址、模型名和密钥正确 |
+| 修改源码后行为未变化 | 当前不自动重载，停止服务后重新启动 |
+
+## 目录结构
+
+```text
+src/ai_service/
+  __init__.py
+  __main__.py              # 开发命令行入口
+  app.py                   # 应用工厂、生命周期、HTTP/WebSocket 接入
+  config.py                # TOML 配置加载
+  paths.py                 # 用户路径与资源路径
+  logging_setup.py         # 文件日志与请求记录
+  api/ws.py                # WebSocket 端点与请求任务
+  core/persona.py          # 人格加载与上下文组装
+  core/requests.py         # 连接、请求注册与取消
+  core/sessions.py         # 内存会话与历史裁剪
+  llm/base.py              # 异步 LLM 接口
+  llm/mock.py              # 模拟模型
+  llm/openai_compat.py     # OpenAI 兼容真实模型接入
+  protocol/errors.py       # 错误码
+  protocol/models.py       # 协议解析与帧构造
+  resources/persona/default.md
+tools/
+  mock_client.py           # 开发用模拟客户端
+tests/
+  test_app.py              # 健康检查及生命周期
+  test_cli.py              # 启动参数与退出码
+  test_config.py           # 配置与路径
+  test_logging.py          # 文件日志与请求记录
+  test_openai_llm.py       # 真实模型接入
+  test_protocol.py         # 协议解析与帧
+  test_sessions.py         # 会话、历史与人格
+  test_ws.py               # WebSocket 端到端
+docs/
+pyproject.toml
+AGENTS.md                  # 项目执行约定
+```
+
+## 当前边界
+
+包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）与文件日志/请求记录；不包含持久化存储、情绪细化、PyInstaller 打包和 客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪当前由服务端回退为 `neutral`，结构化情绪输出留待后续。后续按情绪与上下文细化、持久化、打包与 客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端 启动；当前尚无打包产物或集成启动命令。
+
+## 相关文档
+
+- [AI 服务端技术约束](docs/AI服务端技术约束.md)：已确认的技术选择与职责边界。
+- [Python 服务骨架工作清单](docs/python-service-bootstrap.md)：骨架、配置、WebSocket 与验证记录。
+- [通信协议 v0.1](docs/communication-protocol.md)：已确认的消息类型、请求生命周期和错误语义。
+- [会话数据结构 v0.1](docs/session-data-model.md)：已确认的会话、请求状态和上下文规则。
+- [7 天开发工作流程](docs/AI电子桌宠7天工作流程.md)：完整产品计划，客户端任务不属于 AI 服务开发范围。
+
+## 配置与路径（2026-11-29）
+
+当前启动必须提供有效的 TOML 配置。Windows 默认读取
+`%LOCALAPPDATA%\DesktopPet\config.toml`，日志目录为同级 `logs`，持久化数据目录为同级 `data`。
+先将仓库的 `config.example.toml` 复制到该位置，再填写模型地址、模型名和密钥。
+示例中的地址和密钥只是占位值，不能用于真实模型调用。
+
+可用 `--data-dir <绝对路径>` 覆盖用户数据根目录（同时改变默认配置位置）；
+`--config <绝对路径>` 只覆盖配置文件位置。现有 `--port` 仍必填。
+不支持相对路径、自动生成配置、配置写回或热更新。
+
+`[model]` 必填 `base_url`、`model`；
+`api_key`（明文密钥）与 `api_key_env`（环境变量名）必须且只能提供一项。
+`timeout_seconds` 默认 60，必须为有限正数。
+`[logging].level` 默认 INFO，支持 DEBUG、INFO、WARNING、ERROR、CRITICAL。
+配置未知字段、语法错误、缺失或无效字段、密钥缺失会导致启动失败。
+日志和数据目录自动创建并检查可写性；配置对象的 repr 与校验错误不输出密钥。
+
+当前健康检查表示配置、人格资源、目录和会话存储初始化完成，不验证真实模型服务可用性。
+日志同时输出到终端与 `logs/` 文件（`ai_service.log` 应用事件 + `requests.jsonl` 请求记录，详见「日志与请求记录」）；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
+真实模型通过配置的 `base_url`、`model`、`api_key` 接入，`--mock` 可切换到内置模拟模型；`base_url` 指向任意 OpenAI 兼容端点（DeepSeek、OpenAI、本地 vLLM/Ollama 等）。
+只读资源路径定位到包内 resources，人格资源已放入；PyInstaller 打包验收尚未进行。
+
+## C++ 客户端对接
+
+客户端采用 C++ + GLFW，网络通信使用 Boost.Asio + Boost.Beast。用户负责 Python 后端、C++ 通信模块与双端联调。实施建议与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。

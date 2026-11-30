@@ -10,7 +10,7 @@
 - 正式应用由 C++ 客户端启动并管理独立后端进程，继续交付完整 PyInstaller onedir 目录。进程管理 API 与具体分工仍待约定。
 - 不引入 Qt 6 作为通信依赖，不自行实现 WebSocket 协议。
 
-本文件是实施计划，不代表功能已经落地。main 当前只有早期规划与协议草案；后端实现及已确认的 v0.1 定稿位于 feat/ai-service，联调前需对齐该分支协议。本次文档更新不合并其代码，也不重新决定既有消息语义。
+本文件是实施计划，不代表功能已经落地。本分支已包含后端实现与已确认的 v0.1 协议，客户端联调以同分支的协议和启动说明为准；客户端方案本身仍待实现。
 
 ## 建议的模块划分
 
@@ -76,4 +76,4 @@
 - [Boost.Beast WebSocket](https://www.boost.org/latest/libs/beast/doc/html/beast/using_websocket.html)
 - [GLFW 线程与事件处理约束](https://www.glfw.org/docs/latest/intro)
 - [项目技术约束](AI服务端技术约束.md)
-- [main 协议草案](communication-protocol.md)
+- [通信协议 v0.1](communication-protocol.md)
