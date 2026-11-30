@@ -15,6 +15,7 @@ namespace
     const int inputId = 1001;
     const int bubbleId = 1002;
     const int maxBubbleLines = 8; // 气泡最高 8 行, 再多就滚动
+    const int maxInputLines = 4;  // 输入框最高 4 行, 再多就靠 ES_AUTOVSCROLL 跟着光标走
     const int bubbleAlpha = 210;  // 气泡不透明度 0-255, 越小越透; acrylic 与半透明两条路径共用
 
     HWND inputWindow = nullptr;
@@ -24,7 +25,9 @@ namespace
     HWND petWindow = nullptr;
     HFONT font = nullptr;
     WNDPROC inputEditProcOld = nullptr;
+    WNDPROC bubbleEditProcOld = nullptr;
     bool acrylic = false; // 气泡背景: true=系统磨砂, false=layered 半透明
+    int lastPetX = 0, lastPetY = 0; // 上次摆放时桌宠的位置, 没动就不用重摆
 
     int padPx = 0;         // 内边距(物理像素)
     int lineHeightPx = 0;  // 行高(物理像素)
@@ -95,6 +98,8 @@ namespace
         SetWindowPos(bubbleEdit, nullptr, 0, 0, bubbleWidthPx, height - padPx * 2,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         applyRounded(bubbleWindow, rect.right - rect.left, height, padPx);
+        InvalidateRect(bubbleEdit, nullptr, TRUE); // 向上长高露出的新区域可能是旧字迹, 整块重画
+        UpdateWindow(bubbleEdit);
     }
 
     void append(const std::wstring &line)
@@ -111,6 +116,7 @@ namespace
 
     void placeInput();
     void placeBubble();
+    void growInput();
 
     void send()
     {
@@ -126,6 +132,7 @@ namespace
         append(std::wstring(L"你：") + buffer);
         append(std::wstring(L"桌宠：") + buffer); // shortcut: 通信层还没接入, 先本地回显占位
         SetWindowTextW(inputEdit, L"");
+        growInput(); // WM_SETTEXT 不一定发 EN_CHANGE, 自己把输入窗收回一行
     }
 
 
@@ -145,6 +152,13 @@ namespace
             FillRect((HDC)wparam, &rect, (HBRUSH)GetStockObject(WHITE_BRUSH));
             return 1;
         }
+        case WM_COMMAND:
+            if (LOWORD(wparam) == inputId && HIWORD(wparam) == EN_CHANGE)
+            {
+                growInput(); // 折行变了, 输入窗跟着长高/缩回
+                return 0;
+            }
+            break;
         case WM_CLOSE:
             hideAll();
             return 0;
@@ -177,20 +191,37 @@ namespace
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
 
-    // 输入框: 回车发送, Esc 收起
+    // 输入框: Enter 发送, Ctrl+Enter 强制换行, Esc 收起
     LRESULT CALLBACK inputEditProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     {
         if (msg == WM_KEYDOWN && wparam == VK_RETURN)
         {
-            send();
+            if (GetKeyState(VK_CONTROL) < 0)
+                SendMessageW(hwnd, EM_REPLACESEL, TRUE, (LPARAM)L"\r\n"); // 强制换行
+            else
+                send();
             return 0;
         }
+        if (msg == WM_CHAR && wparam == VK_RETURN)
+            return 0; // Enter 已在 WM_KEYDOWN 处理过, 别让 Edit 控件再响一声
         if (msg == WM_KEYDOWN && wparam == VK_ESCAPE)
         {
             hideAll();
             return 0;
         }
         return CallWindowProcW(inputEditProcOld, hwnd, msg, wparam, lparam);
+    }
+
+    // 气泡框: layered 窗口上的增量滚动会留下上一次的字迹(看起来像两行叠在一起), 滚动后整块重画
+    LRESULT CALLBACK bubbleEditProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+    {
+        const LRESULT result = CallWindowProcW(bubbleEditProcOld, hwnd, msg, wparam, lparam);
+        if (msg == WM_VSCROLL || msg == WM_MOUSEWHEEL || msg == WM_KEYDOWN)
+        {
+            InvalidateRect(hwnd, nullptr, TRUE);
+            UpdateWindow(hwnd);
+        }
+        return result;
     }
 
     // 贴着桌宠下方放输入窗, 放不下就放上方
@@ -212,21 +243,40 @@ namespace
         SetWindowPos(inputWindow, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
-    // 气泡贴在输入窗上方
+    // 气泡贴在桌宠侧边: 优先右边, 右边放不下换左边, 垂直与桌宠居中
     void placeBubble()
     {
-        RECT input{}, self{};
-        GetWindowRect(inputWindow, &input);
+        RECT pet{}, self{};
+        GetWindowRect(petWindow, &pet);
         GetWindowRect(bubbleWindow, &self);
         MONITORINFO info{};
         info.cbSize = sizeof(info);
         GetMonitorInfoW(MonitorFromWindow(petWindow, MONITOR_DEFAULTTONEAREST), &info);
         const int width = self.right - self.left, height = self.bottom - self.top;
-        int x = (int)input.left + ((int)(input.right - input.left) - width) / 2;
-        int y = (int)input.top - height - 8;
+        int x = (int)pet.right + 8;
+        if (x + width > (int)info.rcWork.right)
+            x = (int)pet.left - width - 8;
+        int y = (int)pet.top + ((int)(pet.bottom - pet.top) - height) / 2;
         x = std::clamp(x, (int)info.rcWork.left, (int)info.rcWork.right - width);
         y = std::clamp(y, (int)info.rcWork.top, (int)info.rcWork.bottom - height);
         SetWindowPos(bubbleWindow, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    // 输入框折行后按行数长高(封顶 maxInputLines), 再重新贴回桌宠
+    void growInput()
+    {
+        const int lines = std::min((int)SendMessageW(inputEdit, EM_GETLINECOUNT, 0, 0), maxInputLines);
+        const int height = lines * lineHeightPx + padPx * 2;
+        RECT rect{};
+        GetWindowRect(inputWindow, &rect);
+        if (rect.bottom - rect.top == height)
+            return;
+        SetWindowPos(inputWindow, HWND_TOPMOST, rect.left, rect.top, rect.right - rect.left, height,
+                     SWP_NOACTIVATE);
+        SetWindowPos(inputEdit, nullptr, padPx, padPx, textWidthPx, height - padPx * 2,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        applyRounded(inputWindow, rect.right - rect.left, height, padPx);
+        placeInput();
     }
 
     // 圆角: Win11 用 DWM 抗锯齿圆角, 失败退回 region(硬边)
@@ -303,8 +353,8 @@ Dialog::Dialog(GLFWwindow *window, Log &logger)
         return;
     }
 
-    inputEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, padPx, padPx, textWidthPx,
-                                lineHeightPx, inputWindow, (HMENU)inputId, instance, nullptr);
+    inputEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL, padPx, padPx,
+                                textWidthPx, lineHeightPx, inputWindow, (HMENU)inputId, instance, nullptr);
     bubbleEdit = CreateWindowExW(0, L"EDIT", L"",
                                  WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
                                  padPx, padPx, bubbleWidthPx, lineHeightPx, bubbleWindow, (HMENU)bubbleId, instance,
@@ -316,8 +366,11 @@ Dialog::Dialog(GLFWwindow *window, Log &logger)
     }
     SendMessageW(inputEdit, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(bubbleEdit, WM_SETFONT, (WPARAM)font, TRUE);
-    SendMessageW(bubbleEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0)); // 去掉内部边距, 保证 20 字正好一行
+    // 去掉内部边距, 保证 20 字正好一行(输入框靠它折行, 气泡靠它不提前折行)
+    SendMessageW(inputEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
+    SendMessageW(bubbleEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
     inputEditProcOld = (WNDPROC)SetWindowLongPtrW(inputEdit, GWLP_WNDPROC, (LONG_PTR)inputEditProc);
+    bubbleEditProcOld = (WNDPROC)SetWindowLongPtrW(bubbleEdit, GWLP_WNDPROC, (LONG_PTR)bubbleEditProc);
 
     applyRounded(inputWindow, inputWidth, inputHeight, padPx);
     applyRounded(bubbleWindow, bubbleWindowWidth, inputHeight, padPx);
@@ -368,5 +421,37 @@ void Dialog::toggle()
         placeBubble();
         ShowWindow(bubbleWindow, SW_SHOWNOACTIVATE);
     }
+}
+
+void Dialog::follow()
+{
+    if (bubbleWindow == nullptr)
+        return;
+    const bool inputVisible = IsWindowVisible(inputWindow) != FALSE;
+    const bool bubbleVisible = IsWindowVisible(bubbleWindow) != FALSE;
+    if (inputVisible == false && bubbleVisible == false)
+        return; // 都收起时不用跟着走
+    RECT pet{};
+    GetWindowRect(petWindow, &pet);
+    if (pet.left == lastPetX && pet.top == lastPetY)
+        return; // 桌宠没动; 每帧空摆一次会让 DWM 白重组
+    lastPetX = pet.left;
+    lastPetY = pet.top;
+    if (inputVisible)
+        placeInput();
+    if (bubbleVisible)
+        placeBubble();
+}
+
+bool Dialog::hovered()
+{
+    if (inputWindow == nullptr)
+        return false;
+    POINT point{};
+    if (GetCursorPos(&point) == FALSE)
+        return false;
+    // layered 窗口按逐像素 alpha 命中, 压在角色的透明区会落到下层窗口; 子控件只认根窗口
+    const HWND hit = GetAncestor(WindowFromPoint(point), GA_ROOT);
+    return hit == petWindow || hit == inputWindow || hit == bubbleWindow;
 }
 

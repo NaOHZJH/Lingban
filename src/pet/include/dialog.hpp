@@ -13,5 +13,7 @@ public:
     Dialog(GLFWwindow *petWindow, Log &logger);
     ~Dialog();
     void toggle(); // 显示并聚焦输入框 / 隐藏
+    void follow(); // 桌宠移动后把气泡和输入框跟过去
+    bool hovered(); // 光标是否停在桌宠、气泡或输入框上
     bool getStatus() { return ready; }
 };

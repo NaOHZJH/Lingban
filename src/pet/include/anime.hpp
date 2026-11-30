@@ -12,6 +12,7 @@ class Anime
 private:
     std::map<std::string, std::vector<unsigned int>> clips;
     const std::vector<unsigned int> *current = nullptr;
+    int frameMs = 100; // 当前动作每帧时长, 见 anime.cpp 的 frameDuration
     std::chrono::steady_clock::time_point clipStart;
     bool status = false;
 

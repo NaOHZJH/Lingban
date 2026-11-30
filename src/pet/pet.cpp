@@ -10,6 +10,8 @@
 
 namespace
 {
+    const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久才算拖动, 单击不闪 drag 姿势
+
     // 无人操作时自己溜达: 待机几秒 -> 缓动走向随机目标 -> 再待机
     struct Wander
     {
@@ -50,7 +52,7 @@ namespace
                     continue; // 已经贴底又抽到向下, clamp 后几乎没动, 重抽
 
                 auto now = std::chrono::steady_clock::now();
-                double seconds = std::clamp(distance / (side * 1.2), 0.4, 3.0);
+                double seconds = std::clamp(distance / (side * 0.5), 0.6, 8.0);
                 startX = curX, startY = curY, targetX = tx, targetY = ty;
                 walkStart = now;
                 walkEnd = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -133,32 +135,10 @@ int main(int args, char *argv[])
         int winX = 0, winY = 0;
         glfwGetWindowPos(window, &winX, &winY);
         double screenX = winX + mouseX, screenY = winY + mouseY;
+        const bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
-        bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-        if (down == false)
-        {
-            if (dragging)
-                wander.rest(now); // 松手后从当前位置重新排下一次溜达
-            dragging = false;
-        }
-        else if (dragging == false)
-        {
-            dragging = true;
-            wander.walking = false; // 拖动打断溜达
-            lastX = screenX, lastY = screenY;
-        }
-        else
-        {
-            GLFWmonitor *monitor = glfwGetPrimaryMonitor();
-            int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
-            glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, areaX + areaW - side);
-            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, areaY + areaH - side);
-            glfwSetWindowPos(window, nextX, nextY);
-            lastX = screenX, lastY = screenY;
-        }
-
-        // 双击桌宠唤出对话框: 抬起时位移小、按住时间短算一次点击, 两次够快就是双击
+        // 双击桌宠唤出对话框: 抬起时位移小、按住时间短算一次点击, 两次够快就是双击。
+        // 放在拖动之前, 这样下面的 pressStart 在本帧就是最新的
         if (down && downBefore == false)
         {
             pressStart = now;
@@ -183,7 +163,37 @@ int main(int args, char *argv[])
         }
         downBefore = down;
 
+        // 按住够 DRAG_HOLD 才开始拖动: 起拖时以当前光标为基准, 不补这段时间里挪过的位移
+        if (dragging == false && down && now - pressStart >= DRAG_HOLD)
+        {
+            dragging = true;
+            wander.walking = false; // 拖动打断溜达
+            lastX = screenX, lastY = screenY;
+        }
+
+        // 拖动: 窗口跟着光标走
+        if (down == false)
+        {
+            if (dragging)
+                wander.rest(now); // 松手后从当前位置重新排下一次溜达
+            dragging = false;
+        }
+        else if (dragging)
+        {
+            GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+            int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
+            glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
+            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, areaX + areaW - side);
+            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, areaY + areaH - side);
+            glfwSetWindowPos(window, nextX, nextY);
+            lastX = screenX, lastY = screenY;
+        }
+
+        if (dragging == false && dialog.hovered()) // 鼠标停在桌宠或气泡上: 原地待机
+            wander.rest(now);
+
         bool walking = dragging == false && wander.update(window, side);
+        dialog.follow(); // 气泡和输入框跟着桌宠走
 
         anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
         const unsigned int frame = anime.update();

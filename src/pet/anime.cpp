@@ -4,7 +4,11 @@
 
 namespace
 {
-    constexpr int FRAME_MS = 100; // shortcut: 所有动作固定 100ms/帧, 要按动作调速时改成查表
+    // 待机是慢呼吸/摆动的循环, 100ms/帧看着像抽搐(fish 借 rest 的帧当 idle 时尤其明显)
+    int frameDuration(const std::string &action)
+    {
+        return action == "idle" ? 250 : 100;
+    }
 }
 
 Anime::Anime(Graphic &graphic, Log &logger, const std::string &directory)
@@ -77,6 +81,7 @@ void Anime::play(const std::string &action)
     if (current == &it->second)
         return;
     current = &it->second;
+    frameMs = frameDuration(action);
     clipStart = std::chrono::steady_clock::now();
 }
 
@@ -85,6 +90,6 @@ unsigned int Anime::update()
     if (current == nullptr)
         return 0;
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - clipStart);
-    return (*current)[(size_t)(elapsed.count() / FRAME_MS) % current->size()];
+    return (*current)[(size_t)(elapsed.count() / frameMs) % current->size()];
 }
 
