@@ -13,7 +13,7 @@ from .core.persona import load_persona
 from .core.requests import RequestRegistry
 from .core.sessions import SessionStore
 from .llm.base import AsyncLLM
-from .llm.mock import MockLLM
+from .llm.openai_compat import OpenAICompatibleLLM
 from .paths import ServicePaths, resolve_paths
 
 
@@ -35,7 +35,7 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
         app.state.persona = persona
         app.state.sessions = sessions
         app.state.requests = registry
-        app.state.llm = llm if llm is not None else MockLLM()
+        app.state.llm = llm if llm is not None else OpenAICompatibleLLM(config)
         logging.getLogger("ai_service").setLevel(config.log_level)
         app.state.ready = True
         try:
