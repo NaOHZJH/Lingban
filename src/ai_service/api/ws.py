@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import AsyncIterator
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -15,9 +16,10 @@ from ..core.requests import (
     RequestHandle,
     RequestRegistry,
     RequestState,
+    drain_tasks,
 )
 from ..core.sessions import Session, SessionCapacityError, SessionStore
-from ..llm.base import AsyncLLM, LLMError
+from ..llm.base import AsyncLLM, LLMChunk, LLMError
 from ..logging_setup import request_log
 from ..protocol.errors import ErrorCode, ErrorScope, ProtocolError
 from ..protocol.models import (
@@ -86,16 +88,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         raise
     finally:
         connection.closed = True
-        tasks = registry.cancel_connection(connection.connection_id)
-        if tasks:
-            try:
-                _, pending = await asyncio.wait(tasks, timeout=5)
-            except asyncio.CancelledError:
-                for task in tasks:
-                    task.cancel()
-                raise
-            for task in pending:
-                task.cancel()
+        await drain_tasks(registry.cancel_connection(connection.connection_id))
         logger.info("ws closed connection_id=%s", connection.connection_id)
 
 
@@ -187,6 +180,17 @@ async def _send_error(
     )
 
 
+async def _close_stream(stream: AsyncIterator[LLMChunk]) -> None:
+    """显式关闭模型流，确保提前退出时释放上游资源。"""
+    aclose = getattr(stream, "aclose", None)
+    if aclose is None:
+        return
+    try:
+        await aclose()
+    except Exception:
+        logger.debug("关闭模型流失败", exc_info=True)
+
+
 async def _run_request(
     handle: RequestHandle,
     connection: Connection,
@@ -198,28 +202,35 @@ async def _run_request(
     config: ServiceConfig,
 ) -> None:
     """执行一次生成：组装上下文、流式产出并提交历史，处理各终态。"""
+    handle.started = True
     state = handle.state
     started = time.monotonic()
     usage: dict[str, int] | None = None
     try:
+        if handle.cancel_requested:
+            raise asyncio.CancelledError
         messages = build_messages(persona, session, state.user_text)
-        async with asyncio.timeout(config.timeout_seconds):
-            async for chunk in llm.stream(messages):
-                if handle.cancel_requested:
-                    raise asyncio.CancelledError
-                if chunk.usage is not None:
-                    usage = {**(usage or {}), **chunk.usage}
-                if chunk.text:
-                    seq = state.next_seq
-                    state.next_seq += 1
-                    state.assistant_buffer += chunk.text
-                    sent = await connection.send(
-                        text_delta_frame(state.session_id, state.request_id, seq, chunk.text)
-                    )
-                    if not sent:
-                        raise ConnectionClosed
-                if chunk.emotion is not None:
-                    state.emotion = Emotion.normalize(chunk.emotion).value
+        stream = llm.stream(messages)
+        try:
+            async with asyncio.timeout(config.timeout_seconds):
+                async for chunk in stream:
+                    if handle.cancel_requested:
+                        raise asyncio.CancelledError
+                    if chunk.usage is not None:
+                        usage = {**(usage or {}), **chunk.usage}
+                    if chunk.text:
+                        seq = state.next_seq
+                        state.next_seq += 1
+                        state.assistant_buffer += chunk.text
+                        sent = await connection.send(
+                            text_delta_frame(state.session_id, state.request_id, seq, chunk.text)
+                        )
+                        if not sent:
+                            raise ConnectionClosed
+                    if chunk.emotion is not None:
+                        state.emotion = Emotion.normalize(chunk.emotion).value
+        finally:
+            await _close_stream(stream)
 
         if handle.cancel_requested:
             raise asyncio.CancelledError
@@ -230,8 +241,8 @@ async def _run_request(
         state.emotion = emotion
         sessions.commit_turn(session, state.request_id, state.user_text, state.assistant_buffer, emotion)
         handle.mark_terminal("completed")
-        await connection.send(emotion_frame(state.session_id, state.request_id, emotion))
-        await connection.send(done_frame(state.session_id, state.request_id, "completed"))
+        await connection.send_terminal(emotion_frame(state.session_id, state.request_id, emotion))
+        await connection.send_terminal(done_frame(state.session_id, state.request_id, "completed"))
         logger.info(
             "request completed session_id=%s request_id=%s duration_ms=%d",
             state.session_id,
@@ -244,16 +255,13 @@ async def _run_request(
         sessions.clear_active(session, state.request_id)
         handle.mark_terminal("cancelled")
         if handle.cancel_requested and not connection.closed:
-            try:
-                await connection.send(done_frame(state.session_id, state.request_id, "cancelled"))
-            except Exception:
-                logger.debug("发送取消终止帧失败", exc_info=True)
+            await connection.send_terminal(done_frame(state.session_id, state.request_id, "cancelled"))
         logger.info("request cancelled session_id=%s request_id=%s", state.session_id, state.request_id)
     except TimeoutError:
         sessions.clear_active(session, state.request_id)
         handle.mark_terminal("failed", error_code=ErrorCode.MODEL_TIMEOUT.value)
         if not connection.closed:
-            await connection.send(
+            await connection.send_terminal(
                 error_frame(
                     ProtocolError(
                         ErrorCode.MODEL_TIMEOUT,
@@ -268,7 +276,7 @@ async def _run_request(
         sessions.clear_active(session, state.request_id)
         handle.mark_terminal("failed", error_code=error.code.value)
         if not connection.closed:
-            await connection.send(
+            await connection.send_terminal(
                 error_frame(
                     ProtocolError(
                         error.code,
@@ -293,7 +301,7 @@ async def _run_request(
         sessions.clear_active(session, state.request_id)
         handle.mark_terminal("failed", error_code=ErrorCode.INTERNAL_ERROR.value)
         if not connection.closed:
-            await connection.send(
+            await connection.send_terminal(
                 error_frame(
                     ProtocolError(
                         ErrorCode.INTERNAL_ERROR,

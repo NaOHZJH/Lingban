@@ -11,6 +11,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from .sessions import Session
 
 TERMINAL_STATUSES = frozenset({"completed", "cancelled", "failed"})
+TERMINAL_SEND_TIMEOUT = 5.0  # 终止帧发送上限，避免异常连接阻塞清理
 
 
 class ConnectionClosed(Exception):
@@ -40,6 +41,15 @@ class Connection:
                 self.closed = True
                 return False
 
+    async def send_terminal(self, frame: dict[str, Any], *, timeout: float = TERMINAL_SEND_TIMEOUT) -> bool:
+        """有界发送终止帧，避免连接异常时挂住请求清理。"""
+        try:
+            async with asyncio.timeout(timeout):
+                return await self.send(frame)
+        except TimeoutError:
+            self.closed = True
+            return False
+
 
 @dataclass(slots=True)
 class RequestState:
@@ -67,6 +77,7 @@ class RequestHandle:
     task: asyncio.Task[None] | None = None
     status: str = "running"
     cancel_requested: bool = False
+    started: bool = False
 
     @property
     def request_id(self) -> str:
@@ -107,7 +118,9 @@ class RequestRegistry:
         handle.status = "cancelling"
         handle.state.status = "cancelling"
         handle.cancel_requested = True
-        if handle.task is not None and not handle.task.done():
+        # 尚未启动的任务不能直接 cancel：协程体（含 finally）不会执行。
+        # 留给任务首次运行时检查 cancel_requested 并走正常清理与终止帧路径。
+        if handle.started and handle.task is not None and not handle.task.done():
             handle.task.cancel()
         return True
 
@@ -117,32 +130,59 @@ class RequestRegistry:
         for handle in list(self._handles.values()):
             if handle.connection_id != connection_id:
                 continue
+            self.remove(handle)
+            task = handle.task
             if handle.status in TERMINAL_STATUSES:
-                self.remove(handle)
+                # 句柄已终态但任务可能仍在发送收尾帧，仍需等待其真实完成
+                if task is not None and not task.done():
+                    tasks.append(task)
                 continue
             handle.status = "cancelling"
             handle.state.status = "cancelling"
             if handle.session.active_request_id == handle.request_id:
                 handle.session.active_request_id = None
-            self.remove(handle)
-            if handle.task is not None and not handle.task.done():
-                handle.task.cancel()
-                tasks.append(handle.task)
+            if task is not None and not task.done():
+                task.cancel()
+                tasks.append(task)
         return tasks
 
     def cancel_all(self) -> list[asyncio.Task[None]]:
         """服务关闭清理：取消全部请求，不发送终止帧。"""
         tasks: list[asyncio.Task[None]] = []
         for handle in list(self._handles.values()):
+            self.remove(handle)
+            task = handle.task
             if handle.status in TERMINAL_STATUSES:
-                self.remove(handle)
+                if task is not None and not task.done():
+                    tasks.append(task)
                 continue
             handle.status = "cancelling"
             handle.state.status = "cancelling"
             if handle.session.active_request_id == handle.request_id:
                 handle.session.active_request_id = None
-            self.remove(handle)
-            if handle.task is not None and not handle.task.done():
-                handle.task.cancel()
-                tasks.append(handle.task)
+            if task is not None and not task.done():
+                task.cancel()
+                tasks.append(task)
         return tasks
+
+
+async def drain_tasks(tasks: list[asyncio.Task[None]], *, timeout: float = 5.0) -> None:
+    """等待任务结束；超时后取消并再等一轮，避免关闭流程挂死。"""
+    if not tasks:
+        return
+    try:
+        try:
+            _, pending = await asyncio.wait(tasks, timeout=timeout)
+        except asyncio.CancelledError:
+            for task in tasks:
+                task.cancel()
+            raise
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.wait(pending, timeout=timeout)
+    finally:
+        # 取回已完成任务的异常，避免 "Task exception was never retrieved"
+        for task in tasks:
+            if task.done() and not task.cancelled():
+                task.exception()
