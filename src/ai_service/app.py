@@ -1,7 +1,6 @@
 """FastAPI 应用工厂、生命周期、健康检查与 WebSocket 接入。"""
 
 import asyncio
-import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 
@@ -14,6 +13,7 @@ from .core.requests import RequestRegistry
 from .core.sessions import SessionStore
 from .llm.base import AsyncLLM
 from .llm.openai_compat import OpenAICompatibleLLM
+from .logging_setup import close_logging, configure_logging
 from .paths import ServicePaths, resolve_paths
 
 
@@ -36,7 +36,7 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
         app.state.sessions = sessions
         app.state.requests = registry
         app.state.llm = llm if llm is not None else OpenAICompatibleLLM(config)
-        logging.getLogger("ai_service").setLevel(config.log_level)
+        app.state.log_handlers = configure_logging(selected, config.log_level)
         app.state.ready = True
         try:
             yield
@@ -53,6 +53,7 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
             sessions.clear()
             app.state.config = None
             app.state.ready = False
+            close_logging(app.state.log_handlers)
 
     app = FastAPI(title="AI 桌宠后端服务", version="0.1.0", lifespan=lifespan)
     app.state.ready = False

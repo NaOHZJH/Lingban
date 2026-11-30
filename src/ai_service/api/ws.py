@@ -18,6 +18,7 @@ from ..core.requests import (
 )
 from ..core.sessions import Session, SessionCapacityError, SessionStore
 from ..llm.base import AsyncLLM, LLMError
+from ..logging_setup import request_log
 from ..protocol.errors import ErrorCode, ErrorScope, ProtocolError
 from ..protocol.models import (
     MAX_WS_FRAME_BYTES,
@@ -195,12 +196,15 @@ async def _run_request(
 ) -> None:
     state = handle.state
     started = time.monotonic()
+    usage: dict[str, int] | None = None
     try:
         messages = build_messages(persona, session, state.user_text)
         async with asyncio.timeout(config.timeout_seconds):
             async for chunk in llm.stream(messages):
                 if handle.cancel_requested:
                     raise asyncio.CancelledError
+                if chunk.usage is not None:
+                    usage = {**(usage or {}), **chunk.usage}
                 if chunk.text:
                     seq = state.next_seq
                     state.next_seq += 1
@@ -300,3 +304,12 @@ async def _run_request(
         connection.owned_requests.discard(handle.key)
         if handle.state.finished_at is None:
             handle.mark_terminal(handle.status if handle.status in TERMINAL_STATUSES else "failed")
+        request_log(
+            session_id=state.session_id,
+            request_id=state.request_id,
+            status=state.status,
+            error_code=state.error_code,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            input_chars=len(state.user_text),
+            usage=usage,
+        )

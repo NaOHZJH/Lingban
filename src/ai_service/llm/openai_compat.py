@@ -25,6 +25,16 @@ def map_status(status: int) -> ErrorCode:
     return ErrorCode.INTERNAL_ERROR
 
 
+def _token_usage(usage: object) -> dict[str, int]:
+    """只保留稳定的 token 计数，丢弃 *_details 等可空字段。"""
+    result: dict[str, int] = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = getattr(usage, key, None)
+        if value is not None:
+            result[key] = value
+    return result
+
+
 class OpenAICompatibleLLM:
     """基于 OpenAI 兼容接口的真实模型，实现 AsyncLLM 协议。"""
 
@@ -44,9 +54,13 @@ class OpenAICompatibleLLM:
                 model=self._model,
                 messages=payload,
                 stream=True,
+                stream_options={"include_usage": True},
             )
             try:
                 async for chunk in response:
+                    usage = getattr(chunk, "usage", None)
+                    if usage:
+                        yield LLMChunk(usage=_token_usage(usage))
                     if not chunk.choices:
                         continue
                     delta = chunk.choices[0].delta

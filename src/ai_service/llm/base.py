@@ -18,6 +18,7 @@ class ChatMessage:
 class LLMChunk:
     text: str | None = None
     emotion: Emotion | None = None
+    usage: dict[str, int] | None = None
 
 
 class LLMError(Exception):
