@@ -83,4 +83,4 @@ README.md
 - `create_app` 默认构建真实模型；`python -m ai_service --mock` 改回内置 MockLLM，保留离线调试与无密钥开发流程。
 - 异步、流式、超时、取消均已满足技术约束：`AsyncOpenAI` 严格异步；总时长由既有 `asyncio.timeout` 约束；任务取消通过 `_run_request` 的 `asyncio.CancelledError` 传播并在 `finally` 关闭上游流。
 - 情绪本步不接入：真实模型仅产出文本，情绪沿用“缺失即 `neutral`”，结构化情绪输出留待情绪模块。
-- 当前 57 项测试及 `pip check` 通过；新增测试用 `httpx.MockTransport` 无网络覆盖流式解析、空 choices/delta、状态码与超时/连接错误映射。真实进程冒烟验证 `--mock` 启动、健康检查与流式回复；真实模型端点尚未用有效密钥联调。
+- 当前 57 项测试及 `pip check` 通过；新增测试用 `httpx.MockTransport` 无网络覆盖流式解析、空 choices/delta、状态码与超时/连接错误映射。真实进程冒烟验证 `--mock` 启动、健康检查与流式回复；真实模型端点已由用户用有效密钥联调通过（2026-11-30）。
