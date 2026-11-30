@@ -1,6 +1,6 @@
 # AI 桌宠后端服务
 
-Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化、文件日志、情绪细化和 Sidecar 集成尚未实现。
+Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化、文件日志、情绪细化和 客户端进程集成尚未实现。
 
 技术选型见 [docs/AI服务端技术约束.md](docs/AI服务端技术约束.md)，实施进度见 [docs/python-service-bootstrap.md](docs/python-service-bootstrap.md)。
 
@@ -53,7 +53,7 @@ py -3.13 -m venv .venv
 
 如果希望使用简短的 `python` 命令，可先执行 `.\.venv\Scripts\Activate.ps1`。若 PowerShell 阻止激活脚本，直接使用上面的完整解释器路径即可，无需修改执行策略。
 
-这一启动方式仅用于开发调试；正式应用中后端进程只由 Tauri 2 客户端通过 Sidecar 启动。
+这一启动方式仅用于开发调试；正式应用中后端进程只由 C++ 客户端作为独立子进程 启动。
 
 ## 健康检查
 
@@ -154,9 +154,9 @@ AGENTS.md                  # 项目执行约定
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）与文件日志/请求记录；不包含持久化存储、情绪细化、PyInstaller 打包和 Sidecar 集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）与文件日志/请求记录；不包含持久化存储、情绪细化、PyInstaller 打包和 客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪当前由服务端回退为 `neutral`，结构化情绪输出留待后续。后续按情绪与上下文细化、持久化、打包与 Sidecar 集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 Tauri 2 Sidecar 启动；当前尚无打包产物或集成启动命令。
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪当前由服务端回退为 `neutral`，结构化情绪输出留待后续。后续按情绪与上下文细化、持久化、打包与 客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端 启动；当前尚无打包产物或集成启动命令。
 
 ## 相关文档
 
@@ -188,3 +188,7 @@ AGENTS.md                  # 项目执行约定
 日志同时输出到终端与 `logs/` 文件（`ai_service.log` 应用事件 + `requests.jsonl` 请求记录，详见「日志与请求记录」）；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
 真实模型通过配置的 `base_url`、`model`、`api_key` 接入，`--mock` 可切换到内置模拟模型；`base_url` 指向任意 OpenAI 兼容端点（DeepSeek、OpenAI、本地 vLLM/Ollama 等）。
 只读资源路径定位到包内 resources，人格资源已放入；PyInstaller 打包验收尚未进行。
+
+## C++ 客户端对接
+
+客户端采用 C++ + GLFW，网络通信使用 Boost.Asio + Boost.Beast。用户负责 Python 后端、C++ 通信模块与双端联调。实施建议与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。
