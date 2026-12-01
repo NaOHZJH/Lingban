@@ -116,6 +116,13 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
         return;
     }
     glfwSetWindowPos(window, areaX + areaW - side - 20, areaY + areaH - side - 20); // 初始右下角
+    // 桌宠只在托盘留入口: 去掉 GLFW 默认的 WS_EX_APPWINDOW 换成 WS_EX_TOOLWINDOW,
+    // 任务栏和 Alt+Tab 都不再出现图标
+    HWND hwnd = glfwGetWin32Window(window);
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    ShowWindow(hwnd, SW_HIDE); // 夹一次隐藏/显示, 让 shell 立刻重算任务栏按钮
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (exStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     glfwMakeContextCurrent(window);
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {
@@ -127,7 +134,6 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
 
     // 透明由 layered 窗口自己合成: 窗口在创建时已带 WS_EX_LAYERED(third_party/glfw 补丁),
     // 这里只需把回读的预乘 BGRA 交给 DWM
-    HWND hwnd = glfwGetWin32Window(window);
     int frameWidth = 0, frameHeight = 0;
     glfwGetFramebufferSize(window, &frameWidth, &frameHeight);
     createLayeredSurface(hwnd, frameWidth, frameHeight);
@@ -156,6 +162,7 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     glUniform1i(glGetUniformLocation(program, "uTex"), 0);
     glUniform1i(glGetUniformLocation(program, "uNext"), 1);
     glUniform1f(glGetUniformLocation(program, "uMix"), 0.0f);
+    glUniform1f(glGetUniformLocation(program, "uFlip"), 0.0f);
     glUseProgram(0);
 
     const float quad[] = {
@@ -262,7 +269,7 @@ unsigned int Graphic::loadTexture(const char *path)
     return texture;
 }
 
-void Graphic::draw(unsigned int texture, unsigned int next, float mix)
+void Graphic::draw(unsigned int texture, unsigned int next, float mix, bool flip)
 {
     if (texture == 0)
         return;
@@ -272,6 +279,7 @@ void Graphic::draw(unsigned int texture, unsigned int next, float mix)
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, next != 0 ? next : texture); // 没有下一帧就重复当前帧, mix=0 时结果相同
     glUniform1f(glGetUniformLocation(program, "uMix"), mix);
+    glUniform1f(glGetUniformLocation(program, "uFlip"), flip ? 1.0f : 0.0f); // 1 = 左右镜像
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);

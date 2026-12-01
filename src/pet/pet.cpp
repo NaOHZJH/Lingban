@@ -1,6 +1,7 @@
 #include "include/anime.hpp"
 #include "include/dialog.hpp"
 #include "include/graphic.hpp"
+#include "include/tray.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -17,6 +18,7 @@ namespace
     {
         std::mt19937 rng{std::random_device{}()};
         bool walking = false;
+        bool faceLeft = false; // walk 贴图朝右, 向左走时镜像
         double startX = 0, startY = 0, targetX = 0, targetY = 0;
         std::chrono::steady_clock::time_point walkStart, walkEnd, nextMoveAt;
 
@@ -54,6 +56,7 @@ namespace
                 auto now = std::chrono::steady_clock::now();
                 double seconds = std::clamp(distance / (side * 0.5), 0.6, 8.0);
                 startX = curX, startY = curY, targetX = tx, targetY = ty;
+                faceLeft = tx < curX; // 每趟只在起步时定朝向, 走到一半不改, 免得坐标抖动来回翻
                 walkStart = now;
                 walkEnd = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                     std::chrono::duration<double>(seconds));
@@ -112,11 +115,18 @@ int main(int args, char *argv[])
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
     }
+    // 任务栏没有图标, 托盘是唯一的鼠标退出入口(也可以按 Esc)
+    Tray tray(window, logger);
+    if (tray.getStatus() == false)
+    {
+        logger.error("Pet", "Tray unavailable, Esc is the only way to quit");
+    }
     Wander wander;
     wander.rest(std::chrono::steady_clock::now()); // 启动先站几秒再开始溜达
     bool dragging = false;
     double lastX = 0, lastY = 0;
     unsigned int shownFrame = 0;
+    bool shownFlip = false;
     bool downBefore = false;
     double pressX = 0, pressY = 0;
     auto pressStart = std::chrono::steady_clock::time_point{};
@@ -196,12 +206,14 @@ int main(int args, char *argv[])
         dialog.follow(); // 气泡和输入框跟着桌宠走
 
         anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
+        const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图
         const unsigned int frame = anime.update();
-        if (frame != shownFrame) // layered 位图只在换帧时才要重绘/回读, 否则白烧 CPU
+        if (frame != shownFrame || flip != shownFlip) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
         {
             shownFrame = frame;
+            shownFlip = flip;
             graphic.clear();
-            graphic.draw(frame);
+            graphic.draw(frame, 0, 0.0f, flip);
             graphic.swapBuffers();
         }
         graphic.pollEvents();

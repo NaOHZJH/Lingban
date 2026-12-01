@@ -15,10 +15,12 @@ in vec2 vUv;
 uniform sampler2D uTex;
 uniform sampler2D uNext;
 uniform float uMix;
+uniform float uFlip;
 out vec4 FragColor;
 void main()
 {
-    FragColor = mix(texture(uTex, vUv), texture(uNext, vUv), uMix);
+    vec2 uv = vec2(mix(vUv.x, 1.0 - vUv.x, uFlip), vUv.y);
+    FragColor = mix(texture(uTex, uv), texture(uNext, uv), uMix);
 })";
 
 static_assert(sizeof(float) == 4, "float size is not 4 bytes");
