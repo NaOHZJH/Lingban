@@ -41,21 +41,35 @@ src/client/
 
 ## 构建
 
-以下命令在仓库根目录执行，`src/client/build` 为构建目录（已加入 `.gitignore`）。要求 Windows 8 以上、CMake 3.20 以上和可用的 C++17 编译器（MSVC 或 MinGW）。配置与构建都不需要网络。
+以下命令在仓库根目录执行，`build` 为构建目录（已加入 `.gitignore`）。要求 Windows 8 以上、CMake 3.20 以上、Ninja 与可用的 C/C++ 编译器（配置与构建都不需要网络）。
+
+编译器按 **Clang > MSVC(cl) > MinGW GCC** 自动选择：未显式指定编译器时，顶层 `CMakeLists.txt` 依次探测 `clang/clang++`、`cl`（需 VS 开发者命令行的 `INCLUDE`）、`gcc/g++`；显式 `-DCMAKE_C_COMPILER/-DCMAKE_CXX_COMPILER`、`CC`/`CXX` 环境变量或工具链文件优先。
+
+顶层 `CMakeLists.txt` 同时构建客户端库/CLI/测试与桌宠宿主（`src/pet`）。宿主产物固定输出到 `build/`，与 `build/assets/` 同级：
 
 ```powershell
-cmake -S src/client -B src/client/build
-cmake --build src/client/build --config Debug
-ctest --test-dir src/client/build -C Debug --output-on-failure
+cmake --preset default        # 预设见根目录 CMakePresets.json：default/release/clang/msvc/gcc
+cmake --build --preset default
+ctest --preset default
 ```
 
-也可以从仓库根目录构建（顶层 `CMakeLists.txt` 为可选入口）：
+只要客户端、不编 GLFW 与桌宠：
 
 ```powershell
-cmake -S . -B build
-cmake --build build --config Debug
-ctest --test-dir build -C Debug --output-on-failure
+cmake --preset default -DDESKTOP_PET_BUILD_PET=OFF
+cmake --build --preset default
+ctest --preset default
 ```
+
+也可以只配置通信库本身（产物在 `src/client/build`）：
+
+```powershell
+cmake -S src/client -B src/client/build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build src/client/build
+ctest --test-dir src/client/build --output-on-failure
+```
+
+`clang`/`msvc`/`gcc` 预设强制指定编译器，构建目录分别在 `out/clang`、`out/msvc`、`out/gcc`；`msvc` 需要在 VS 开发者命令行里运行。所有预设的桌宠产物仍落在 `build/`，切换编译器时后编的会覆盖先编的。
 
 ### 第三方依赖
 
@@ -200,6 +214,6 @@ while (controller.TryPopEvent(event)) {
 ## 当前状态
 
 - 已落盘：CMake 工程、协议编解码、BackendClient、ConversationController、EventQueue、调试 CLI、控制器/队列测试与联调脚本。
-- 已验证：Windows MSVC / CMake Debug 构建；CTest 3 组通过；WinHTTP 网络层用本地 WebSocket 服务端验证了握手、文本收发、`\u` 转义解码、关闭握手与连接拒绝。
+- 已验证：Windows MSVC / CMake Debug 构建与 clang 23 + Ninja + CMake 4.4 Debug 构建；CTest 3 组通过；WinHTTP 网络层用本地 WebSocket 服务端验证了握手、文本收发、`\u` 转义解码、关闭握手与连接拒绝。
 - 待验证：与仓库 Python 后端的完整 mock 联调（需先 `python -m venv .venv` 并安装 fastapi/uvicorn）、Release 构建、MinGW 构建、真实模型联调与真实网络中的超时/洪泛场景。
 - 未实现且不在本轮范围：正式后端进程管理、鉴权、端口发现、GLFW 窗口/渲染、打包与安装。

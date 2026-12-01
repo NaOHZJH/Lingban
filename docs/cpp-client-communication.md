@@ -41,7 +41,7 @@
 | 项目 | 选择 |
 | --- | --- |
 | 语言标准 | C++17 |
-| 构建系统 | CMake ≥ 3.20 |
+| 构建系统 | CMake ≥ 3.20 + Ninja；编译器优先级 Clang > MSVC(cl) > MinGW GCC（根目录 `CMakePresets.json`） |
 | 依赖库 | Windows 原生：WinHTTP（系统库）；协议 JSON：随仓库分发的 nlohmann/json v3.12.0 单头文件（MIT） |
 | 依赖获取 | 无需下载或安装：`third_party/nlohmann/json.hpp` 随源码分发；WinHTTP 由 Windows SDK 提供 |
 | 产物 | `desktop_pet::client_protocol` 静态库、协议测试、后续网络/控制器库与 CLI |
@@ -71,11 +71,16 @@ src/client/
   tests/run_integration.py                       # mock 后端联调脚本
   tools/README.md
   tools/ws_cli.cpp                               # 调试 CLI，不安装
+src/pet/
+  CMakeLists.txt                                 # 宿主目标，链接 desktop_pet::client_network
+  chat.cpp / include/chat.hpp                    # 端口扫描、事件泵、断线重扫
+  pet.cpp                                        # GLFW 主循环
+  tools/chat_check.cpp                           # 无窗口自检，不进安装包
 ```
 
 网络层测试采用与仓库 mock 后端的集成脚本，不额外引入 C++ 测试框架；控制器和事件队列使用无第三方依赖的断言测试程序。
 
-顶层 `CMakeLists.txt` 是可选入口，默认加入 `src/client/`；也可以直接配置 `src/client/`。构建、测试与依赖说明见 [src/client/README.md](../src/client/README.md)。
+顶层 `CMakeLists.txt` 是主入口：默认同时加入 `src/client/` 与 `src/pet/`，桌宠宿主产物固定输出到 `build/`（与 `build/assets/` 同级）。编译器未显式指定时按 Clang > MSVC(cl) > MinGW GCC 依次探测，也可用 `CMakePresets.json` 的 `clang`/`msvc`/`gcc` 预设强制指定。只构建客户端用 `-DDESKTOP_PET_BUILD_PET=OFF`，只构建通信库可直接配置 `src/client/`。构建、测试与依赖说明见 [src/client/README.md](../src/client/README.md)。
 
 ## 模块划分
 
@@ -273,11 +278,11 @@ C++ 侧以 `src/ai_service/protocol/models.py` 为唯一对齐基准：
 ## 当前状态与待验证项
 
 - 已落盘：客户端 CMake 工程、协议编解码、BackendClient、ConversationController、EventQueue、调试 CLI、控制器/队列测试、mock 后端联调脚本与构建说明。
-- pet 宿主已接入（2026-12-02）：`src/pet/chat.*` 让 pet 直接编译 client 源码，气泡输入、流式输出、后台端口扫描（`127.0.0.1:8000-8010`，以 WebSocket 握手成功为准）与断线重扫；重连沿用原 `session_id`。`mingw32-make check` 产出无窗口自检程序。
+- pet 宿主已接入（2026-12-02）：`src/pet/CMakeLists.txt` 让 pet 链接 `desktop_pet::client_network`，气泡输入、流式输出、后台端口扫描（`127.0.0.1:8000-8010`，以 WebSocket 握手成功为准）与断线重扫；重连沿用原 `session_id`。构建为 CMake + Ninja + clang，`build/chat_check.exe` 为无窗口自检程序。
 - 已验证（pet 侧，mock 后端）：两轮连续对话、后端晚于客户端启动、回复中断线提示与重连后继续收发；连接扫描与重连曾因关闭端口在本机需约 2s 才回绝而失效，现改为并发 TCP 探测 + 仅对监听端口做握手。
 - 本版不支持重启连接或多代连接：断线后需宿主显式重建 `BackendClient` 与 `ConversationController`，没有自动重放或自动恢复（pet 已按此重建）。
-- 已验证：Windows MSVC 19.44 / CMake 3.31 Debug 构建，CTest 3 组通过；WinHTTP 网络层已用本地 WebSocket 服务端验证握手、收发、关闭与连接拒绝。
-- 待验证：GCC/Clang、Release、与仓库 Python 后端的完整 mock 联调（需先创建 venv 安装 fastapi/uvicorn）、真实模型联调，以及真实网络中的握手/关闭超时、队列洪泛和断线重建。
+- 已验证：Windows MSVC 19.44 / CMake 3.31 Debug 构建，CTest 3 组通过；clang 23 + Ninja + CMake 4.4 的 `--preset default` Debug 构建（含 pet 与自检程序）通过，CTest 3 组通过；MinGW GCC 15.2（w64devkit）的 `--preset gcc` 编译通过，自检程序可启动；WinHTTP 网络层已用本地 WebSocket 服务端验证握手、收发、关闭与连接拒绝。
+- 待验证：`--preset msvc`（需 VS 开发者命令行）、Release 构建、与仓库 Python 后端的完整 mock 联调（需先创建 venv 安装 fastapi/uvicorn）、真实模型联调，以及真实网络中的握手/关闭超时、队列洪泛和断线重建。
 - 未实现且不在本轮范围：后端进程管理、鉴权、端口发现、GLFW 窗口与渲染、打包与安装环境验收。
 - 本节记录已执行结果；前文未覆盖的验收用例仍待执行，不因源码落盘而视为通过。
 
