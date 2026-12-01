@@ -1,9 +1,10 @@
 #include "desktop_pet/client/protocol.hpp"
 
-#include <boost/json.hpp>
-#include <boost/system/error_code.hpp>
+#include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 
 namespace desktop_pet::client {
@@ -118,25 +119,35 @@ void require_valid_id(std::string_view id, const char* name) {
   }
 }
 
-bool has_exact_fields(const boost::json::object& object,
-                      std::initializer_list<const char*> fields) {
-  if (object.size() != fields.size()) {
+// ordered_json keeps object keys in insertion order, so encoded frames stay
+// byte-identical to the previous serializer.
+using Json = nlohmann::ordered_json;
+
+bool has_exact_fields(const Json& object, std::initializer_list<const char*> fields) {
+  if (!object.is_object() || object.size() != fields.size()) {
     return false;
   }
-  for (const char* field : fields) {
-    if (!object.contains(field)) {
+  for (const char* field_name : fields) {
+    if (!object.contains(field_name)) {
       return false;
     }
   }
   return true;
 }
 
-std::string json_string(const boost::json::value& value) {
-  const auto& text = value.as_string();
-  return std::string(text.c_str(), text.size());
+const Json& field(const Json& object, const char* key) {
+  const auto it = object.find(key);
+  if (it == object.end()) {
+    throw ProtocolError(ErrorCode::kInvalidMessage, std::string("missing field ") + key);
+  }
+  return *it;
 }
 
-std::optional<std::string> read_id(const boost::json::value& value, bool allow_null) {
+std::string json_string(const Json& value) {
+  return value.get_ref<const std::string&>();
+}
+
+std::optional<std::string> read_id(const Json& value, bool allow_null) {
   if (value.is_null()) {
     if (!allow_null) {
       throw ProtocolError(ErrorCode::kInvalidMessage,
@@ -154,8 +165,23 @@ std::optional<std::string> read_id(const boost::json::value& value, bool allow_n
   return id;
 }
 
-std::string serialize_frame(const boost::json::object& frame) {
-  std::string serialized = boost::json::serialize(frame);
+Json parse_frame(std::string_view raw) {
+  try {
+    return Json::parse(raw.begin(), raw.end());
+  } catch (const nlohmann::json::exception&) {
+    throw ProtocolError(ErrorCode::kInvalidMessage, "invalid JSON");
+  }
+}
+
+// Duplicate keys are collapsed by the parser (last value wins, matching the
+// Python backend); an inflated field count is therefore not detectable here.
+std::string serialize_frame(const Json& frame) {
+  std::string serialized;
+  try {
+    serialized = frame.dump();
+  } catch (const nlohmann::json::exception&) {
+    throw ProtocolError(ErrorCode::kInvalidInput, "text is not valid UTF-8");
+  }
   if (serialized.size() > kMaxFrameBytes) {
     throw ProtocolError(ErrorCode::kInvalidInput, "serialized message exceeds 64 KiB");
   }
@@ -367,10 +393,10 @@ std::string encode_user_message(std::string_view session_id,
     throw ProtocolError(ErrorCode::kInvalidInput, "text must be 1..8000 characters");
   }
 
-  boost::json::object payload;
+  Json payload = Json::object();
   payload["text"] = stripped;
 
-  boost::json::object frame;
+  Json frame = Json::object();
   frame["protocol_version"] = std::string(kProtocolVersion);
   frame["session_id"] = std::string(session_id);
   frame["request_id"] = std::string(request_id);
@@ -383,12 +409,12 @@ std::string encode_cancel(std::string_view session_id, std::string_view request_
   require_valid_id(session_id, "session_id");
   require_valid_id(request_id, "request_id");
 
-  boost::json::object frame;
+  Json frame = Json::object();
   frame["protocol_version"] = std::string(kProtocolVersion);
   frame["session_id"] = std::string(session_id);
   frame["request_id"] = std::string(request_id);
   frame["type"] = std::string("cancel");
-  frame["payload"] = boost::json::object{};
+  frame["payload"] = Json::object();
   return serialize_frame(frame);
 }
 
@@ -400,23 +426,16 @@ ServerMessage decode_server_message(std::string_view raw) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "message is not valid UTF-8");
   }
 
-  boost::system::error_code ec;
-  const boost::json::value root =
-      boost::json::parse(boost::json::string_view(raw.data(), raw.size()), ec);
-  if (ec) {
-    throw ProtocolError(ErrorCode::kInvalidMessage, "invalid JSON");
-  }
-  if (!root.is_object()) {
+  const Json frame = parse_frame(raw);
+  if (!frame.is_object()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "message must be a JSON object");
   }
-
-  const auto& frame = root.as_object();
   if (!has_exact_fields(frame,
                         {"protocol_version", "session_id", "request_id", "type", "payload"})) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "missing or unknown top-level field");
   }
 
-  const auto& version = frame.at("protocol_version");
+  const Json& version = field(frame, "protocol_version");
   if (!version.is_string()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "protocol_version must be a string");
   }
@@ -425,7 +444,7 @@ ServerMessage decode_server_message(std::string_view raw) {
     throw ProtocolError(ErrorCode::kUnsupportedVersion, "unsupported protocol version");
   }
 
-  const auto& type_value = frame.at("type");
+  const Json& type_value = field(frame, "type");
   if (!type_value.is_string()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "type must be a string");
   }
@@ -446,28 +465,41 @@ ServerMessage decode_server_message(std::string_view raw) {
   }
 
   const bool is_error = message.type == MessageType::kError;
-  message.session_id = read_id(frame.at("session_id"), is_error);
-  message.request_id = read_id(frame.at("request_id"), is_error);
+  message.session_id = read_id(field(frame, "session_id"), is_error);
+  message.request_id = read_id(field(frame, "request_id"), is_error);
 
-  const auto& payload_value = frame.at("payload");
-  if (!payload_value.is_object()) {
+  const Json& payload = field(frame, "payload");
+  if (!payload.is_object()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "payload must be an object");
   }
-  const auto& payload = payload_value.as_object();
 
   if (message.type == MessageType::kTextDelta) {
     if (!has_exact_fields(payload, {"seq", "text"})) {
       throw ProtocolError(ErrorCode::kInvalidMessage, "invalid text_delta payload");
     }
-    const auto& seq = payload.at("seq");
-    if (!seq.is_int64() || seq.as_int64() < 0) {
+    const Json& seq = field(payload, "seq");
+    if (!seq.is_number_integer()) {
       throw ProtocolError(ErrorCode::kInvalidMessage, "seq must be a non-negative integer");
     }
-    const auto& text = payload.at("text");
+    std::int64_t seq_value = 0;
+    if (seq.is_number_unsigned()) {
+      // Values above INT64_MAX would wrap when converted; reject them instead.
+      const auto raw_seq = seq.get<std::uint64_t>();
+      if (raw_seq > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        throw ProtocolError(ErrorCode::kInvalidMessage, "seq must be a non-negative integer");
+      }
+      seq_value = static_cast<std::int64_t>(raw_seq);
+    } else {
+      seq_value = seq.get<std::int64_t>();
+      if (seq_value < 0) {
+        throw ProtocolError(ErrorCode::kInvalidMessage, "seq must be a non-negative integer");
+      }
+    }
+    const Json& text = field(payload, "text");
     if (!text.is_string()) {
       throw ProtocolError(ErrorCode::kInvalidMessage, "text must be a string");
     }
-    message.seq = seq.as_int64();
+    message.seq = seq_value;
     message.text = json_string(text);
     if (message.text.empty() || !is_valid_utf8(message.text)) {
       throw ProtocolError(ErrorCode::kInvalidMessage, "text must be a non-empty UTF-8 string");
@@ -477,8 +509,8 @@ ServerMessage decode_server_message(std::string_view raw) {
 
   if (message.type == MessageType::kEmotion) {
     // Missing, non-string or unknown values fall back to neutral.
-    if (payload.contains("value") && payload.at("value").is_string()) {
-      message.emotion = parse_emotion(json_string(payload.at("value")));
+    if (payload.contains("value") && field(payload, "value").is_string()) {
+      message.emotion = parse_emotion(json_string(field(payload, "value")));
     }
     return message;
   }
@@ -487,7 +519,7 @@ ServerMessage decode_server_message(std::string_view raw) {
     if (!has_exact_fields(payload, {"status"})) {
       throw ProtocolError(ErrorCode::kInvalidMessage, "invalid done payload");
     }
-    const auto& status = payload.at("status");
+    const Json& status = field(payload, "status");
     if (!status.is_string()) {
       throw ProtocolError(ErrorCode::kInvalidMessage, "status must be a string");
     }
@@ -507,7 +539,7 @@ ServerMessage decode_server_message(std::string_view raw) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "invalid error payload");
   }
 
-  const auto& code = payload.at("code");
+  const Json& code = field(payload, "code");
   if (!code.is_string()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "error code must be a string");
   }
@@ -517,7 +549,7 @@ ServerMessage decode_server_message(std::string_view raw) {
   }
   message.error_code = *parsed_code;
 
-  const auto& error_message = payload.at("message");
+  const Json& error_message = field(payload, "message");
   if (!error_message.is_string()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "error message must be a string");
   }
@@ -526,13 +558,13 @@ ServerMessage decode_server_message(std::string_view raw) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "error message is not valid UTF-8");
   }
 
-  const auto& retryable = payload.at("retryable");
-  if (!retryable.is_bool()) {
+  const Json& retryable = field(payload, "retryable");
+  if (!retryable.is_boolean()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "retryable must be a boolean");
   }
-  message.retryable = retryable.as_bool();
+  message.retryable = retryable.get<bool>();
 
-  const auto& scope = payload.at("scope");
+  const Json& scope = field(payload, "scope");
   if (!scope.is_string()) {
     throw ProtocolError(ErrorCode::kInvalidMessage, "scope must be a string");
   }

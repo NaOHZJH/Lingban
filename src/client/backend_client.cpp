@@ -1,23 +1,23 @@
 #include "desktop_pet/client/backend_client.hpp"
 
-#include <boost/asio/buffer.hpp>
-#include <boost/asio/connect.hpp>
-#include <boost/asio/error.hpp>
-#include <boost/asio/executor_work_guard.hpp>
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/ip/tcp.hpp>
-#include <boost/asio/post.hpp>
-#include <boost/asio/steady_timer.hpp>
-#include <boost/beast/core.hpp>
-#include <boost/beast/websocket.hpp>
-#include <boost/system/error_code.hpp>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <winhttp.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,346 +28,551 @@
 
 namespace desktop_pet::client {
 
-namespace asio = boost::asio;
-namespace beast = boost::beast;
-namespace websocket = beast::websocket;
-using boost::system::error_code;
-
 namespace {
 
-std::string HostHeader(const BackendOptions& options) {
-  std::string host = options.host;
-  if (host.find(':') != std::string::npos &&
-      (host.empty() || host.front() != '[')) {
-    host = "[" + host + "]";
+// A single frame write is bounded so a stalled peer surfaces as kWriteFailed
+// instead of parking the network thread forever.
+constexpr int kSendTimeoutMs = 30000;
+
+std::wstring WideFromUtf8(std::string_view text) {
+  if (text.empty()) {
+    return {};
   }
-  return host + ":" + options.port;
+  const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                       static_cast<int>(text.size()), nullptr, 0);
+  if (size <= 0) {
+    return {};
+  }
+  std::wstring out(static_cast<std::size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      out.data(), size);
+  return out;
 }
+
+std::string Utf8FromWide(const wchar_t* text, int length) {
+  if (text == nullptr || length <= 0) {
+    return {};
+  }
+  const int size = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0,
+                                       nullptr, nullptr);
+  if (size <= 0) {
+    return {};
+  }
+  std::string out(static_cast<std::size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text, length, out.data(), size, nullptr, nullptr);
+  return out;
+}
+
+// WinHTTP error codes live in winhttp.dll's message table, not the system one.
+std::string WinErrorText(DWORD code) {
+  const HMODULE winhttp = GetModuleHandleW(L"winhttp.dll");
+  wchar_t* buffer = nullptr;
+  DWORD length = 0;
+  if (winhttp != nullptr) {
+    length = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER |
+                                FORMAT_MESSAGE_FROM_HMODULE |
+                                FORMAT_MESSAGE_IGNORE_INSERTS,
+                            winhttp, code, 0,
+                            reinterpret_cast<wchar_t*>(&buffer), 0, nullptr);
+  }
+  if (length == 0) {
+    length = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER |
+                                FORMAT_MESSAGE_FROM_SYSTEM |
+                                FORMAT_MESSAGE_IGNORE_INSERTS,
+                            nullptr, code, 0,
+                            reinterpret_cast<wchar_t*>(&buffer), 0, nullptr);
+  }
+  std::string text;
+  if (length != 0 && buffer != nullptr) {
+    text = Utf8FromWide(buffer, static_cast<int>(length));
+    LocalFree(buffer);
+  }
+  while (!text.empty() && (text.back() == '\r' || text.back() == '\n' ||
+                           text.back() == ' ')) {
+    text.pop_back();
+  }
+  if (text.empty()) {
+    text = "Win32 error " + std::to_string(code);
+  } else {
+    text += " (Win32 error " + std::to_string(code) + ")";
+  }
+  return text;
+}
+
+// WinHttpSetTimeouts takes int milliseconds; 0 and -1 mean "no time-out".
+int Milliseconds(std::chrono::milliseconds value) {
+  if (value.count() <= 0) {
+    return -1;
+  }
+  return static_cast<int>(
+      std::min<std::int64_t>(value.count(), std::numeric_limits<int>::max()));
+}
+
+// RAII owner for a WinHTTP handle.
+struct WinHttpHandle {
+  WinHttpHandle() = default;
+  explicit WinHttpHandle(HINTERNET handle) : value(handle) {}
+  ~WinHttpHandle() { Reset(); }
+
+  WinHttpHandle(const WinHttpHandle&) = delete;
+  WinHttpHandle& operator=(const WinHttpHandle&) = delete;
+
+  WinHttpHandle(WinHttpHandle&& other) noexcept : value(other.value) {
+    other.value = nullptr;
+  }
+
+  WinHttpHandle& operator=(WinHttpHandle&& other) noexcept {
+    if (this != &other) {
+      Reset();
+      value = other.value;
+      other.value = nullptr;
+    }
+    return *this;
+  }
+
+  void Reset() {
+    if (value != nullptr) {
+      WinHttpCloseHandle(value);
+      value = nullptr;
+    }
+  }
+
+  explicit operator bool() const noexcept { return value != nullptr; }
+
+  HINTERNET value = nullptr;
+};
 
 }  // namespace
 
-// All completion handlers capture weak_from_this(): the io_context is owned by
-// State, so strong captures would form a shutdown cycle for pending handlers.
+// One command thread owns connect/handshake/sends/close; one receive thread
+// blocks in WinHttpWebSocketReceive. WinHTTP exposes the send and receive
+// channels separately, so exactly one writer and one reader touch the socket.
+// Handles are freed only after both threads have exited.
 struct BackendClient::State : std::enable_shared_from_this<BackendClient::State> {
-  enum class TimerStage {
-    kNone,
-    kConnect,
-    kHandshake,
-    kClose,
+  State(BackendOptions options_in, std::shared_ptr<EventQueue<BackendEvent>> queue)
+      : options(std::move(options_in)), events(std::move(queue)) {}
+
+  ~State() { Shutdown(); }
+
+  struct Command {
+    enum class Type {
+      kText,
+      kClose,
+    };
+
+    Type type = Type::kText;
+    std::string frame;  // kText
+    BackendEvent::DisconnectReason reason =
+        BackendEvent::DisconnectReason::kLocalClose;  // kClose
+    std::string detail;
+    USHORT code = WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS;
   };
 
-  State(BackendOptions options_in,
-        std::shared_ptr<EventQueue<BackendEvent>> event_queue)
-      : options(std::move(options_in)),
-        events(std::move(event_queue)),
-        work(asio::make_work_guard(io)),
-        resolver(io),
-        ws(io),
-        timer(io) {}
+  void StartThreads() {
+    active_threads_.fetch_add(1);
+    try {
+      worker_ = std::thread([self = shared_from_this()] { self->WorkerMain(); });
+    } catch (...) {
+      active_threads_.fetch_sub(1);
+      throw;
+    }
+  }
 
-  void BeginConnect() {
-    if (stopped.load() || closing) {
+  bool IsNetworkThread() const noexcept {
+    const DWORD id = GetCurrentThreadId();
+    return id == worker_tid_.load() || id == reader_tid_.load();
+  }
+
+  // Bounded shutdown requested by the owner; both threads are then joined.
+  void Shutdown() {
+    if (shutdown_started_.exchange(true)) {
       return;
     }
-    ++generation;
-    const std::uint64_t gen = generation;
-    connected = false;
-    closing = false;
-    close_started = false;
-    disconnected_reported = false;
-    read_in_progress = false;
-    write_in_progress = false;
-    handshake_done = false;
-    write_queue.clear();
-
-    ArmTimer(options.connect_timeout, TimerStage::kConnect, gen);
-    resolver.async_resolve(
-        options.host, options.port,
-        [weak = weak_from_this(), gen](
-            error_code ec, asio::ip::tcp::resolver::results_type results) {
-          auto self = weak.lock();
-          if (!self || self->generation != gen || self->stopped.load() ||
-              self->closing) {
-            return;
-          }
-          if (ec) {
-            self->Fail(BackendEvent::DisconnectReason::kConnectFailed, ec.message(), gen);
-            return;
-          }
-          self->OnResolved(std::move(results), gen);
-        });
-  }
-
-  void OnResolved(asio::ip::tcp::resolver::results_type results, std::uint64_t gen) {
-    if (generation != gen || stopped.load() || closing) {
-      return;
-    }
-    beast::get_lowest_layer(ws).async_connect(
-        std::move(results),
-        [weak = weak_from_this(), gen](error_code ec,
-                                       const asio::ip::tcp::endpoint&) {
-          auto self = weak.lock();
-          if (!self || self->generation != gen || self->stopped.load() ||
-              self->closing) {
-            return;
-          }
-          if (ec) {
-            self->Fail(BackendEvent::DisconnectReason::kConnectFailed, ec.message(), gen);
-            return;
-          }
-          self->ArmTimer(self->options.handshake_timeout, TimerStage::kHandshake, gen);
-          self->ws.async_handshake(
-              HostHeader(self->options), self->options.target,
-              [weak, gen](error_code handshake_ec) {
-                auto self = weak.lock();
-                if (!self || self->generation != gen || self->stopped.load() ||
-                    self->closing) {
-                  return;
-                }
-                if (handshake_ec) {
-                  self->Fail(BackendEvent::DisconnectReason::kHandshakeFailed,
-                             handshake_ec.message(), gen);
-                  return;
-                }
-                self->CancelTimer();
-                self->ws.text(true);
-                self->ws.read_message_max(kMaxFrameBytes);
-                self->handshake_done = true;
-                self->connected = true;
-                self->EmitConnected();
-                self->DoRead();
-                self->DoWrite();
-              });
-        });
-  }
-
-  void DoRead() {
-    if (stopped.load() || closing || !connected || read_in_progress) {
-      return;
-    }
-    read_in_progress = true;
-    const std::uint64_t gen = generation;
-    ws.async_read(
-        read_buffer,
-        [weak = weak_from_this(), gen](error_code ec, std::size_t bytes) {
-          auto self = weak.lock();
-          if (!self) {
-            return;
-          }
-          self->read_in_progress = false;
-          if (self->generation != gen || self->stopped.load()) {
-            return;
-          }
-          if (self->closing) {
-            self->MaybeStartCloseHandshake();
-            return;
-          }
-          if (ec) {
-            if (ec == websocket::error::closed) {
-              self->RequestClose(BackendEvent::DisconnectReason::kRemoteClose,
-                                 "server closed the WebSocket",
-                                 websocket::close_code::normal);
-            } else if (ec == websocket::error::message_too_big) {
-              self->ProtocolClose(websocket::close_code::too_big,
-                                  "frame exceeds 64 KiB");
-            } else {
-              self->Finish(BackendEvent::DisconnectReason::kReadFailed, ec.message());
-            }
-            return;
-          }
-          if (!self->ws.got_text()) {
-            self->ProtocolClose(websocket::close_code::unknown_data,
-                                "only text frames are supported");
-            return;
-          }
-          if (bytes > kMaxFrameBytes) {
-            self->ProtocolClose(websocket::close_code::too_big,
-                                "frame exceeds 64 KiB");
-            return;
-          }
-
-          std::string text = beast::buffers_to_string(self->read_buffer.data());
-          self->read_buffer.consume(self->read_buffer.size());
-          self->EmitText(std::move(text));
-          if (!self->stopped.load() && !self->closing) {
-            self->DoRead();
-          }
-        });
-  }
-
-  void DoWrite() {
-    if (stopped.load() || closing || !connected || write_in_progress ||
-        write_queue.empty()) {
-      return;
-    }
-    write_in_progress = true;
-    // Popping now leaves the shared buffer owned solely by the completion
-    // handler, so clearing the queue for a close never drops a live buffer.
-    auto frame = std::move(write_queue.front());
-    write_queue.pop_front();
-    const std::uint64_t gen = generation;
-    ws.async_write(
-        asio::buffer(*frame),
-        [weak = weak_from_this(), gen, frame](error_code ec, std::size_t) {
-          auto self = weak.lock();
-          if (!self) {
-            return;
-          }
-          self->ReleaseSend(frame->size());
-          self->write_in_progress = false;
-          if (self->generation != gen || self->stopped.load()) {
-            return;
-          }
-          if (self->closing) {
-            self->MaybeStartCloseHandshake();
-            return;
-          }
-          if (ec) {
-            self->Finish(BackendEvent::DisconnectReason::kWriteFailed, ec.message());
-            return;
-          }
-          self->DoWrite();
-        });
-  }
-
-  void EnqueueWrite(std::string frame) {
-    if (stopped.load() || closing || !connected) {
-      ReleaseSend(frame.size());
-      return;
-    }
-    write_queue.push_back(std::make_shared<std::string>(std::move(frame)));
-    DoWrite();
-  }
-
-  // Reserves one sent frame against the bounded send budget. Called on the
-  // caller thread so posted-but-not-yet-run sends are counted too.
-  bool TryReserveSend(std::size_t bytes) {
-    const std::size_t count = pending_sends.fetch_add(1) + 1;
-    const std::size_t total = pending_send_bytes.fetch_add(bytes) + bytes;
-    const bool ok =
-        (options.max_pending_sends == 0 || count <= options.max_pending_sends) &&
-        (options.max_pending_send_bytes == 0 ||
-         total <= options.max_pending_send_bytes);
-    if (!ok) {
-      pending_sends.fetch_sub(1);
-      pending_send_bytes.fetch_sub(bytes);
-    }
-    return ok;
-  }
-
-  void ReleaseSend(std::size_t bytes) {
-    pending_sends.fetch_sub(1);
-    pending_send_bytes.fetch_sub(bytes);
-  }
-
-  void RequestClose(BackendEvent::DisconnectReason reason, std::string detail,
-                    websocket::close_code code) {
-    if (stopped.load() || closing) {
-      return;
-    }
-    closing = true;
-    connected = false;
-    close_reason = reason;
-    close_detail = std::move(detail);
-    close_code = code;
-    CancelTimer();
-    // The close deadline starts here, even if a slow write delays the
-    // handshake. Pending frames are never replayed; only waiting frames are
-    // released here, while the in-flight buffer is owned by its handler.
-    ArmTimer(options.close_timeout, TimerStage::kClose, generation);
-    for (const auto& frame : write_queue) {
-      ReleaseSend(frame->size());
-    }
-    write_queue.clear();
-
-    if (!ws.is_open() || !handshake_done) {
-      Finish(close_reason, close_detail);
-      return;
-    }
-    // Never cancel the pending read: let it finish (or race with the close
-    // handshake) so a slow peer cannot turn a graceful close into an abort.
-    MaybeStartCloseHandshake();
-  }
-
-  void MaybeStartCloseHandshake() {
-    if (stopped.load() || close_started || !handshake_done || write_in_progress) {
-      return;
-    }
-    close_started = true;
-    if (!ws.is_open()) {
-      Finish(close_reason, close_detail);
-      return;
-    }
-
-    const std::uint64_t gen = generation;
-    ws.async_close(
-        websocket::close_reason(close_code),
-        [weak = weak_from_this(), gen](error_code ec) {
-          auto self = weak.lock();
-          if (!self || self->generation != gen || self->stopped.load()) {
-            return;
-          }
-          self->CancelTimer();
-          if (ec) {
-            self->Finish(self->close_reason,
-                         self->close_detail + ": " + ec.message());
-          } else {
-            self->Finish(self->close_reason, self->close_detail);
-          }
-        });
-  }
-
-  void ProtocolClose(websocket::close_code code, std::string detail) {
-    RequestClose(BackendEvent::DisconnectReason::kProtocolError, std::move(detail), code);
-  }
-
-  void ArmTimer(std::chrono::milliseconds duration, TimerStage stage,
-                std::uint64_t gen) {
-    timer_stage = stage;
-    timer.expires_after(duration);
-    timer.async_wait([weak = weak_from_this(), gen, stage](error_code ec) {
-      auto self = weak.lock();
-      if (!self || ec == asio::error::operation_aborted) {
+    if (active_threads_.load() != 0) {
+      RequestClose(BackendEvent::DisconnectReason::kLocalClose, "client destroyed",
+                   WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS);
+      WaitStopped(options.close_timeout + std::chrono::milliseconds(500));
+      if (!stopped_.load()) {
+        AbortClose(WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS);
+      }
+      if (!WaitStopped(std::chrono::milliseconds(500))) {
+        // A peer that never answers must not hang the owner's thread.
+        DetachThread(worker_);
+        DetachThread(reader_);
         return;
       }
-      if (self->generation != gen || self->stopped.load() ||
-          self->timer_stage != stage) {
-        return;
-      }
-      if (stage == TimerStage::kClose) {
-        self->Finish(BackendEvent::DisconnectReason::kTimeout, "close timeout");
-      } else if (stage == TimerStage::kConnect) {
-        self->Finish(BackendEvent::DisconnectReason::kTimeout, "connect timeout");
-      } else {
-        self->Finish(BackendEvent::DisconnectReason::kTimeout,
-                     "handshake timeout");
-      }
-    });
+    }
+    // A joinable std::thread must never reach its destructor, so always join.
+    JoinOrDetach(worker_);
+    JoinOrDetach(reader_);
   }
 
-  void CancelTimer() {
-    timer_stage = TimerStage::kNone;
-    error_code ignore;
-    timer.cancel(ignore);
+  // Destruction from a network callback cannot join its own thread.
+  void DetachSelf() {
+    shutdown_started_.store(true);
+    stopped_.store(true);
+    closing_.store(true);
+    command_cv_.notify_all();
+    DetachThread(worker_);
+    DetachThread(reader_);
+  }
+
+  void WorkerMain() {
+    worker_tid_.store(GetCurrentThreadId());
+    try {
+      RunWorker();
+    } catch (...) {
+      Finish(BackendEvent::DisconnectReason::kInternalError,
+             "network thread exception");
+      AbortClose(WINHTTP_WEB_SOCKET_SERVER_ERROR_CLOSE_STATUS);
+    }
+    HandleThreadExit();
+  }
+
+  void ReaderMain() {
+    reader_tid_.store(GetCurrentThreadId());
+    try {
+      ReceiveLoop();
+    } catch (...) {
+      Finish(BackendEvent::DisconnectReason::kInternalError,
+             "receive thread exception");
+      AbortClose(WINHTTP_WEB_SOCKET_SERVER_ERROR_CLOSE_STATUS);
+    }
+    HandleThreadExit();
+  }
+
+  void RunWorker() {
+    if (!ConnectAndUpgrade()) {
+      return;
+    }
+    connected_.store(true);
+    EmitConnected();
+    if (!StartReader()) {
+      Finish(BackendEvent::DisconnectReason::kInternalError,
+             "cannot start the receive thread");
+      return;
+    }
+    CommandLoop();
+  }
+
+  bool StartReader() {
+    active_threads_.fetch_add(1);
+    try {
+      reader_ = std::thread([self = shared_from_this()] { self->ReaderMain(); });
+    } catch (...) {
+      active_threads_.fetch_sub(1);
+      return false;
+    }
+    return true;
+  }
+
+  // Frees the handles only once neither thread can touch them any more.
+  void HandleThreadExit() {
+    if (active_threads_.fetch_sub(1) == 1) {
+      std::lock_guard<std::mutex> lock(ws_mutex_);
+      request_.Reset();
+      connect_.Reset();
+      ws_.Reset();
+      session_.Reset();
+    }
+  }
+
+  bool Fail(BackendEvent::DisconnectReason reason, std::string detail) {
+    Finish(reason, std::move(detail));
+    return false;
+  }
+
+  // WinHttpSendRequest/WinHttpReceiveResponse report a deadline as a generic
+  // failure; the phase tells which timeout expired.
+  bool FailWinHttpStep(BackendEvent::DisconnectReason reason,
+                       const char* timeout_detail, const char* label) {
+    const DWORD code = GetLastError();
+    if (code == ERROR_WINHTTP_TIMEOUT) {
+      return Fail(BackendEvent::DisconnectReason::kTimeout, timeout_detail);
+    }
+    return Fail(reason, std::string(label) + ": " + WinErrorText(code));
+  }
+
+  // Runs on the command thread only: the receive thread does not exist yet.
+  bool ConnectAndUpgrade() {
+    using Reason = BackendEvent::DisconnectReason;
+    // The backend runs on this machine, never route it through a proxy.
+    session_ = WinHttpHandle(WinHttpOpen(
+        L"DesktopPetClient/0.1", WINHTTP_ACCESS_TYPE_NO_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session_) {
+      return Fail(Reason::kConnectFailed,
+                  "WinHttpOpen failed: " + WinErrorText(GetLastError()));
+    }
+
+    const int connect_ms = Milliseconds(options.connect_timeout);
+    const int handshake_ms = Milliseconds(options.handshake_timeout);
+    WinHttpSetTimeouts(session_.value, connect_ms, connect_ms, handshake_ms,
+                       handshake_ms);
+
+    const unsigned long port = std::strtoul(options.port.c_str(), nullptr, 10);
+    if (options.port.empty() || port == 0 || port > 65535) {
+      return Fail(Reason::kConnectFailed, "invalid port: " + options.port);
+    }
+    const std::wstring host = WideFromUtf8(options.host);
+    if (host.empty()) {
+      return Fail(Reason::kConnectFailed, "invalid host: " + options.host);
+    }
+    connect_ = WinHttpHandle(WinHttpConnect(session_.value, host.c_str(),
+                                            static_cast<INTERNET_PORT>(port), 0));
+    if (!connect_) {
+      return Fail(Reason::kConnectFailed,
+                  "WinHttpConnect failed: " + WinErrorText(GetLastError()));
+    }
+
+    const std::wstring target = WideFromUtf8(options.target);
+    if (target.empty() || target.front() != L'/') {
+      return Fail(Reason::kHandshakeFailed,
+                  "target must start with '/': " + options.target);
+    }
+    request_ = WinHttpHandle(WinHttpOpenRequest(
+        connect_.value, L"GET", target.c_str(), nullptr, WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES, 0));
+    if (!request_) {
+      return Fail(Reason::kHandshakeFailed,
+                  "WinHttpOpenRequest failed: " + WinErrorText(GetLastError()));
+    }
+
+    // Documented buffer type for this option is N/A: no value, no length.
+    if (!WinHttpSetOption(request_.value, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,
+                          nullptr, 0)) {
+      return Fail(Reason::kHandshakeFailed,
+                  "cannot mark the request as a WebSocket upgrade: " +
+                      WinErrorText(GetLastError()));
+    }
+    DWORD disable = WINHTTP_DISABLE_REDIRECTS;
+    WinHttpSetOption(request_.value, WINHTTP_OPTION_DISABLE_FEATURE, &disable,
+                     sizeof(disable));
+
+    if (!WinHttpSendRequest(request_.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                            WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+      return FailWinHttpStep(Reason::kConnectFailed, "connect timeout",
+                             "connect failed");
+    }
+    if (!WinHttpReceiveResponse(request_.value, nullptr)) {
+      return FailWinHttpStep(Reason::kHandshakeFailed, "handshake timeout",
+                             "handshake failed");
+    }
+
+    DWORD status = 0;
+    DWORD status_size = sizeof(status);
+    if (!WinHttpQueryHeaders(request_.value,
+                             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                             WINHTTP_NO_HEADER_INDEX)) {
+      return Fail(Reason::kHandshakeFailed,
+                  "cannot read the HTTP status: " + WinErrorText(GetLastError()));
+    }
+    if (status != 101) {
+      return Fail(Reason::kHandshakeFailed,
+                  "server rejected the WebSocket upgrade with HTTP " +
+                      std::to_string(status));
+    }
+
+    ws_ = WinHttpHandle(WinHttpWebSocketCompleteUpgrade(request_.value, 0));
+    if (!ws_) {
+      return Fail(Reason::kHandshakeFailed,
+                  "WebSocket upgrade failed: " + WinErrorText(GetLastError()));
+    }
+    request_.Reset();
+
+    // After the upgrade the receive side must not time out, otherwise an idle
+    // session would be dropped; writes keep the bounded send timeout.
+    WinHttpSetTimeouts(session_.value, 0, connect_ms, kSendTimeoutMs, 0);
+    DWORD close_ms =
+        static_cast<DWORD>(std::max<std::int64_t>(1, options.close_timeout.count()));
+    WinHttpSetOption(ws_.value, WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT, &close_ms,
+                     sizeof(close_ms));
+    return true;
+  }
+
+  HINTERNET CurrentWs() {
+    std::lock_guard<std::mutex> lock(ws_mutex_);
+    return ws_.value;
+  }
+
+  // Only the first caller sends a close frame; later ones just report.
+  HINTERNET BeginClose() {
+    std::lock_guard<std::mutex> lock(ws_mutex_);
+    if (close_sent_ || ws_.value == nullptr) {
+      return nullptr;
+    }
+    close_sent_ = true;
+    return ws_.value;
+  }
+
+  void AbortClose(USHORT code) {
+    const HINTERNET handle = BeginClose();
+    if (handle != nullptr) {
+      WinHttpWebSocketClose(handle, code, nullptr, 0);
+    }
+  }
+
+  void CommandLoop() {
+    for (;;) {
+      Command command;
+      {
+        std::unique_lock<std::mutex> lock(command_mutex_);
+        command_cv_.wait(lock,
+                         [this] { return !commands_.empty() || stopped_.load(); });
+        if (stopped_.load()) {
+          return;
+        }
+        command = std::move(commands_.front());
+        commands_.pop_front();
+      }
+      if (command.type == Command::Type::kClose) {
+        PerformClose(command);
+        return;
+      }
+      SendText(std::move(command.frame));
+      if (stopped_.load()) {
+        return;
+      }
+    }
+  }
+
+  // Single writer: this runs on the command thread only.
+  void SendText(std::string frame) {
+    const std::size_t bytes = frame.size();
+    const HINTERNET handle = CurrentWs();
+    if (handle == nullptr) {
+      ReleaseSend(bytes);
+      return;
+    }
+    const DWORD result =
+        WinHttpWebSocketSend(handle, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+                             frame.data(), static_cast<DWORD>(bytes));
+    ReleaseSend(bytes);
+    if (result != NO_ERROR) {
+      Finish(BackendEvent::DisconnectReason::kWriteFailed,
+             "WebSocket send failed: " + WinErrorText(result));
+      AbortClose(WINHTTP_WEB_SOCKET_SERVER_ERROR_CLOSE_STATUS);
+    }
+  }
+
+  void PerformClose(const Command& command) {
+    const HINTERNET handle = BeginClose();
+    if (handle == nullptr) {
+      Finish(command.reason, command.detail);
+      return;
+    }
+    const DWORD result = WinHttpWebSocketClose(handle, command.code, nullptr, 0);
+    if (result == NO_ERROR) {
+      Finish(command.reason, command.detail);
+    } else if (result == ERROR_WINHTTP_TIMEOUT) {
+      Finish(BackendEvent::DisconnectReason::kTimeout, "close timeout");
+    } else {
+      Finish(command.reason, command.detail + ": " + WinErrorText(result));
+    }
+  }
+
+  void ReceiveLoop() {
+    std::string message;
+    char buffer[16 * 1024];
+    for (;;) {
+      const HINTERNET handle = CurrentWs();
+      if (handle == nullptr) {
+        return;
+      }
+      DWORD read = 0;
+      WINHTTP_WEB_SOCKET_BUFFER_TYPE type = WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE;
+      const DWORD result = WinHttpWebSocketReceive(
+          handle, buffer, static_cast<DWORD>(sizeof(buffer)), &read, &type);
+      if (result != NO_ERROR) {
+        HandleReceiveError(result);
+        return;
+      }
+      switch (type) {
+        case WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE:
+        case WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE:
+          message.append(buffer, read);
+          if (message.size() > kMaxFrameBytes) {
+            ProtocolClose(WINHTTP_WEB_SOCKET_MESSAGE_TOO_BIG_CLOSE_STATUS,
+                          "frame exceeds 64 KiB");
+            return;
+          }
+          if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
+            std::string text;
+            text.swap(message);
+            EmitText(std::move(text));
+          }
+          break;
+        case WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE:
+        case WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE:
+          ProtocolClose(WINHTTP_WEB_SOCKET_INVALID_DATA_TYPE_CLOSE_STATUS,
+                        "only text frames are supported");
+          return;
+        case WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE:
+          HandleRemoteClose();
+          return;
+        default:
+          ProtocolClose(WINHTTP_WEB_SOCKET_PROTOCOL_ERROR_CLOSE_STATUS,
+                        "unexpected WebSocket buffer type");
+          return;
+      }
+      if (stopped_.load()) {
+        return;
+      }
+    }
+  }
+
+  void HandleReceiveError(DWORD code) {
+    // A local close cancels the pending receive; the close path reports it.
+    if (code == ERROR_WINHTTP_OPERATION_CANCELLED) {
+      return;
+    }
+    if (code == ERROR_WINHTTP_INVALID_SERVER_RESPONSE) {
+      ProtocolClose(WINHTTP_WEB_SOCKET_PROTOCOL_ERROR_CLOSE_STATUS,
+                    "invalid WebSocket data from the server");
+      return;
+    }
+    Finish(BackendEvent::DisconnectReason::kReadFailed,
+           "WebSocket receive failed: " + WinErrorText(code));
+    AbortClose(WINHTTP_WEB_SOCKET_SERVER_ERROR_CLOSE_STATUS);
+  }
+
+  void HandleRemoteClose() {
+    USHORT status = 0;
+    char reason[124] = {};
+    DWORD consumed = 0;
+    std::string detail = "server closed the WebSocket";
+    if (WinHttpWebSocketQueryCloseStatus(CurrentWs(), &status, reason,
+                                         sizeof(reason), &consumed) == NO_ERROR) {
+      detail += " (code=" + std::to_string(status) + ")";
+    }
+    // Reply with a normal close so the peer can finish its half too.
+    AbortClose(WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS);
+    Finish(BackendEvent::DisconnectReason::kRemoteClose, std::move(detail));
+  }
+
+  void ProtocolClose(USHORT code, std::string detail) {
+    AbortClose(code);
+    Finish(BackendEvent::DisconnectReason::kProtocolError, std::move(detail));
   }
 
   void EmitConnected() {
     BackendEvent event;
     event.type = BackendEvent::Type::kConnected;
-    event.generation = generation;
+    event.generation = 1;
     events->Push(std::move(event), true);
   }
 
-  // A raw-frame backlog is converted into a disconnect instead of silently
-  // losing a done/error frame, so waiters still receive a terminal event.
+  // A raw-frame backlog becomes a disconnect instead of silently losing a
+  // done/error frame, so waiters still receive a terminal event.
   void EmitText(std::string text) {
     BackendEvent event;
     event.type = BackendEvent::Type::kText;
-    event.generation = generation;
+    event.generation = 1;
     event.text = std::move(text);
     const std::size_t before = events->dropped();
     events->Push(std::move(event), false);
-    if (!stopped.load() && events->dropped() != before) {
+    if (!stopped_.load() && events->dropped() != before) {
       Finish(BackendEvent::DisconnectReason::kEventQueueOverflow,
              "consumer event queue overflow");
     }
@@ -375,79 +580,185 @@ struct BackendClient::State : std::enable_shared_from_this<BackendClient::State>
 
   void ReportDisconnected(BackendEvent::DisconnectReason reason,
                           std::string detail) {
-    if (disconnected_reported) {
+    if (disconnected_reported_.exchange(true)) {
       return;
     }
-    disconnected_reported = true;
     BackendEvent event;
     event.type = BackendEvent::Type::kDisconnected;
-    event.generation = generation;
+    event.generation = 1;
     event.reason = reason;
     event.detail = std::move(detail);
     events->Push(std::move(event), true);
   }
 
-  // Locking closes the predicate-check/wait race with the destructor.
+  // Locking closes the predicate-check/wait race with Shutdown().
   void NotifyStopped() {
     {
-      std::lock_guard<std::mutex> lock(wait_mutex);
+      std::lock_guard<std::mutex> lock(wait_mutex_);
     }
-    wait_cv.notify_all();
+    wait_cv_.notify_all();
+  }
+
+  bool WaitStopped(std::chrono::milliseconds timeout) {
+    if (stopped_.load()) {
+      return true;
+    }
+    std::unique_lock<std::mutex> lock(wait_mutex_);
+    return wait_cv_.wait_for(lock, timeout, [this] { return stopped_.load(); });
   }
 
   void Finish(BackendEvent::DisconnectReason reason, std::string detail) {
-    if (stopped.exchange(true)) {
-      return;
+    const bool first = !stopped_.exchange(true);
+    connected_.store(false);
+    closing_.store(true);
+    DrainCommands();
+    command_cv_.notify_all();
+    if (first) {
+      ReportDisconnected(reason, std::move(detail));
     }
-    CancelTimer();
-    connected = false;
-    closing = true;
-    error_code ignore;
-    beast::get_lowest_layer(ws).socket().close(ignore);
-    ReportDisconnected(reason, std::move(detail));
     NotifyStopped();
-    io.stop();
   }
 
-  void Fail(BackendEvent::DisconnectReason reason, std::string detail,
-            std::uint64_t gen) {
-    if (generation != gen) {
+  // Frames still queued never reach the wire, so their send budget is returned
+  // here to keep the accounting honest.
+  void DrainCommands() {
+    std::deque<Command> pending;
+    {
+      std::lock_guard<std::mutex> lock(command_mutex_);
+      commands_closed_ = true;
+      pending.swap(commands_);
+    }
+    for (const auto& command : pending) {
+      if (command.type == Command::Type::kText) {
+        ReleaseSend(command.frame.size());
+      }
+    }
+  }
+
+  // Reserves one sent frame against the bounded send budget. Called on the
+  // caller thread so queued-but-not-yet-sent frames are counted too.
+  bool TryReserveSend(std::size_t bytes) {
+    const std::size_t count = pending_sends_.fetch_add(1) + 1;
+    const std::size_t total = pending_send_bytes_.fetch_add(bytes) + bytes;
+    const bool ok =
+        (options.max_pending_sends == 0 || count <= options.max_pending_sends) &&
+        (options.max_pending_send_bytes == 0 ||
+         total <= options.max_pending_send_bytes);
+    if (!ok) {
+      pending_sends_.fetch_sub(1);
+      pending_send_bytes_.fetch_sub(bytes);
+    }
+    return ok;
+  }
+
+  void ReleaseSend(std::size_t bytes) {
+    pending_sends_.fetch_sub(1);
+    pending_send_bytes_.fetch_sub(bytes);
+  }
+
+  bool EnqueueCommand(Command command) {
+    {
+      std::lock_guard<std::mutex> lock(command_mutex_);
+      if (commands_closed_ || stopped_.load()) {
+        return false;
+      }
+      commands_.push_back(std::move(command));
+    }
+    command_cv_.notify_one();
+    return true;
+  }
+
+  // Frames submitted while disconnected or closing are dropped; the resulting
+  // disconnect event ends waiters.
+  void SubmitText(std::string frame) {
+    if (stopped_.load() || closing_.load() || !connected_.load()) {
       return;
     }
+    const std::size_t bytes = frame.size();
+    if (!TryReserveSend(bytes)) {
+      if (!overflow_reported_.exchange(true)) {
+        Finish(BackendEvent::DisconnectReason::kSendQueueOverflow,
+               "send queue exceeds its count or byte limit");
+      }
+      return;
+    }
+    Command command;
+    command.type = Command::Type::kText;
+    command.frame = std::move(frame);
+    if (!EnqueueCommand(std::move(command))) {
+      ReleaseSend(bytes);
+    }
+  }
+
+  void RequestClose(BackendEvent::DisconnectReason reason, std::string detail,
+                    USHORT code) {
+    if (stopped_.load() || closing_.exchange(true)) {
+      return;
+    }
+    connected_.store(false);
+    Command command;
+    command.type = Command::Type::kClose;
+    command.reason = reason;
+    command.detail = detail;
+    command.code = code;
+    if (EnqueueCommand(std::move(command))) {
+      return;
+    }
+    AbortClose(code);
     Finish(reason, std::move(detail));
+  }
+
+  static void DetachThread(std::thread& thread) {
+    if (thread.joinable()) {
+      thread.detach();
+    }
+  }
+
+  static void JoinOrDetach(std::thread& thread) {
+    if (!thread.joinable()) {
+      return;
+    }
+    if (thread.get_id() == std::this_thread::get_id()) {
+      thread.detach();
+      return;
+    }
+    thread.join();
   }
 
   BackendOptions options;
   std::shared_ptr<EventQueue<BackendEvent>> events;
-  asio::io_context io;
-  asio::executor_work_guard<asio::io_context::executor_type> work;
-  asio::ip::tcp::resolver resolver;
-  websocket::stream<beast::tcp_stream> ws;
-  asio::steady_timer timer;
-  beast::flat_buffer read_buffer;
-  std::deque<std::shared_ptr<const std::string>> write_queue;
-  std::atomic<std::size_t> pending_sends{0};
-  std::atomic<std::size_t> pending_send_bytes{0};
-  std::atomic<bool> overflow_reported{false};
 
-  BackendEvent::DisconnectReason close_reason =
-      BackendEvent::DisconnectReason::kLocalClose;
-  std::string close_detail;
-  websocket::close_code close_code = websocket::close_code::normal;
+  WinHttpHandle session_;
+  WinHttpHandle connect_;
+  WinHttpHandle request_;
+  WinHttpHandle ws_;
 
-  std::uint64_t generation = 0;
-  TimerStage timer_stage = TimerStage::kNone;
-  bool connected = false;
-  bool closing = false;
-  bool close_started = false;
-  bool handshake_done = false;
-  bool read_in_progress = false;
-  bool write_in_progress = false;
-  bool disconnected_reported = false;
-  std::atomic<bool> stopped{false};
+  std::mutex ws_mutex_;  // ws_ handle reads, close ownership, handle release
+  bool close_sent_ = false;
 
-  std::mutex wait_mutex;
-  std::condition_variable wait_cv;
+  std::mutex command_mutex_;
+  std::condition_variable command_cv_;
+  std::deque<Command> commands_;
+  bool commands_closed_ = false;
+
+  std::atomic<std::size_t> pending_sends_{0};
+  std::atomic<std::size_t> pending_send_bytes_{0};
+  std::atomic<bool> overflow_reported_{false};
+  std::atomic<bool> disconnected_reported_{false};
+
+  std::atomic<bool> stopped_{false};
+  std::atomic<bool> closing_{false};
+  std::atomic<bool> connected_{false};
+  std::atomic<bool> shutdown_started_{false};
+  std::atomic<int> active_threads_{0};
+  std::atomic<DWORD> worker_tid_{0};
+  std::atomic<DWORD> reader_tid_{0};
+
+  std::thread worker_;
+  std::thread reader_;
+
+  std::mutex wait_mutex_;
+  std::condition_variable wait_cv_;
 };
 
 BackendClient::BackendClient(BackendOptions options)
@@ -461,32 +772,14 @@ BackendClient::~BackendClient() {
     return;
   }
 
-  if (thread_.joinable() && thread_.get_id() == std::this_thread::get_id()) {
-    // Destruction from a network callback cannot join itself.
-    state->stopped.store(true);
-    state->io.stop();
-    thread_.detach();
+  if (state->IsNetworkThread()) {
+    // Destruction from a network callback cannot join that thread.
+    state->DetachSelf();
     state_.reset();
     return;
   }
 
-  if (thread_.joinable()) {
-    std::weak_ptr<State> weak = state;
-    asio::post(state->io, [weak] {
-      if (auto live = weak.lock()) {
-        live->RequestClose(BackendEvent::DisconnectReason::kLocalClose,
-                           "client destroyed", websocket::close_code::normal);
-      }
-    });
-    {
-      std::unique_lock<std::mutex> lock(state->wait_mutex);
-      state->wait_cv.wait_for(
-          lock, state->options.close_timeout + std::chrono::milliseconds(500),
-          [&state] { return state->stopped.load(); });
-    }
-    state->io.stop();
-    thread_.join();
-  }
+  state->Shutdown();
   state_.reset();
 }
 
@@ -495,78 +788,25 @@ void BackendClient::Start() {
     return;
   }
   auto state = std::make_shared<State>(options_, events_);
-  try {
-    // The work guard keeps run() alive until BeginConnect is posted.
-    thread_ = std::thread([state] {
-      try {
-        state->io.run();
-      } catch (...) {
-        // A thrown network callback must still end waiters with a disconnect,
-        // not just flip an internal flag they cannot observe.
-        state->Finish(BackendEvent::DisconnectReason::kInternalError,
-                      "network thread exception");
-      }
-    });
-  } catch (...) {
-    state->io.stop();
-    throw;
-  }
-
+  state->StartThreads();
   state_ = state;
-  try {
-    std::weak_ptr<State> weak = state;
-    asio::post(state->io, [weak] {
-      if (auto live = weak.lock()) {
-        live->BeginConnect();
-      }
-    });
-  } catch (...) {
-    state->stopped.store(true);
-    state->io.stop();
-    thread_.join();
-    state_.reset();
-    throw;
-  }
 }
 
 void BackendClient::Send(std::string text_frame) {
   auto state = state_;
-  if (!state || state->stopped.load()) {
+  if (!state) {
     return;
   }
-  const std::size_t bytes = text_frame.size();
-  if (!state->TryReserveSend(bytes)) {
-    if (!state->overflow_reported.exchange(true)) {
-      std::weak_ptr<State> weak = state;
-      asio::post(state->io, [weak] {
-        if (auto live = weak.lock()) {
-          live->Finish(BackendEvent::DisconnectReason::kSendQueueOverflow,
-                       "send queue exceeds its count or byte limit");
-        }
-      });
-    }
-    return;
-  }
-  std::weak_ptr<State> weak = state;
-  asio::post(state->io, [weak, frame = std::move(text_frame)]() mutable {
-    if (auto live = weak.lock()) {
-      live->EnqueueWrite(std::move(frame));
-    }
-  });
+  state->SubmitText(std::move(text_frame));
 }
 
 void BackendClient::Close() {
   auto state = state_;
-  if (!state || state->stopped.load()) {
+  if (!state) {
     return;
   }
-  std::weak_ptr<State> weak = state;
-  asio::post(state->io, [weak] {
-    if (auto live = weak.lock()) {
-      live->RequestClose(BackendEvent::DisconnectReason::kLocalClose,
-                         "local close", websocket::close_code::normal);
-    }
-  });
+  state->RequestClose(BackendEvent::DisconnectReason::kLocalClose, "local close",
+                      WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS);
 }
 
 }  // namespace desktop_pet::client

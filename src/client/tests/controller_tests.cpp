@@ -1,6 +1,3 @@
-#include <boost/json.hpp>
-#include <boost/system/error_code.hpp>
-
 #include <cstddef>
 #include <iostream>
 #include <optional>
@@ -88,34 +85,22 @@ std::vector<client::ControllerEvent> Drain(
   return events;
 }
 
-boost::json::object ParseObject(std::string_view raw) {
-  boost::system::error_code ec;
-  const boost::json::value value =
-      boost::json::parse(boost::json::string_view(raw.data(), raw.size()), ec);
-  if (ec || !value.is_object()) {
+// Encoded ids, types and text are plain UTF-8, so a quote scan is enough here
+// and keeps the tests independent of any JSON library.
+std::string JsonStringField(std::string_view raw, std::string_view key) {
+  const std::string needle = "\"" + std::string(key) + "\":\"";
+  const auto pos = raw.find(needle);
+  if (pos == std::string_view::npos) {
     ++g_failures;
     return {};
   }
-  return value.as_object();
-}
-
-std::string StringField(const boost::json::object& object, const char* key) {
-  const boost::json::value* value = object.if_contains(key);
-  if (value == nullptr || !value->is_string()) {
+  const auto start = pos + needle.size();
+  const auto end = raw.find('"', start);
+  if (end == std::string_view::npos) {
     ++g_failures;
     return {};
   }
-  const auto& text = value->as_string();
-  return std::string(text.c_str(), text.size());
-}
-
-std::string PayloadString(const boost::json::object& frame, const char* key) {
-  const boost::json::value* payload = frame.if_contains("payload");
-  if (payload == nullptr || !payload->is_object()) {
-    ++g_failures;
-    return {};
-  }
-  return StringField(payload->as_object(), key);
+  return std::string(raw.substr(start, end - start));
 }
 
 struct RequestIds {
@@ -124,8 +109,8 @@ struct RequestIds {
 };
 
 RequestIds SentIds(const std::string& raw) {
-  const auto frame = ParseObject(raw);
-  return {StringField(frame, "session_id"), StringField(frame, "request_id")};
+  return {JsonStringField(raw, "session_id"),
+          JsonStringField(raw, "request_id")};
 }
 
 bool HasEvent(const std::vector<client::ControllerEvent>& events,
@@ -168,9 +153,8 @@ void test_completed_request() {
 
   CHECK(controller.SendText(u8"  你好  "));
   CHECK(fake.sent.size() == 1);
-  const auto frame = ParseObject(fake.sent[0]);
-  CHECK(StringField(frame, "type") == "user_message");
-  CHECK(PayloadString(frame, "text") == u8"你好");
+  CHECK(JsonStringField(fake.sent[0], "type") == "user_message");
+  CHECK(JsonStringField(fake.sent[0], "text") == u8"你好");
   const auto ids = SentIds(fake.sent[0]);
   CHECK(ids.session == controller.session_id());
   CHECK(ids.request.rfind("req_", 0) == 0);
@@ -221,10 +205,9 @@ void test_cancel_filters_fragments() {
 
   CHECK(controller.CancelActive());
   CHECK(fake.sent.size() == 2);
-  const auto cancel_frame = ParseObject(fake.sent[1]);
-  CHECK(StringField(cancel_frame, "type") == "cancel");
-  CHECK(StringField(cancel_frame, "session_id") == ids.session);
-  CHECK(StringField(cancel_frame, "request_id") == ids.request);
+  CHECK(JsonStringField(fake.sent[1], "type") == "cancel");
+  CHECK(JsonStringField(fake.sent[1], "session_id") == ids.session);
+  CHECK(JsonStringField(fake.sent[1], "request_id") == ids.request);
   CHECK(!controller.CancelActive());
   CHECK(fake.sent.size() == 2);
 

@@ -19,8 +19,8 @@ struct BackendOptions {
   std::chrono::milliseconds handshake_timeout{5000};
   std::chrono::milliseconds close_timeout{2000};
   std::size_t event_queue_capacity = 1024;
-  // Bounds cover posted-but-not-yet-run Send() calls as well as queued and
-  // in-flight writes. 0 disables that bound. Exceeding either limit is a
+  // Bounds cover queued-but-not-yet-sent Send() frames as well as the frame
+  // currently being written. 0 disables that bound. Exceeding either limit is a
   // disconnect, never a silently dropped frame.
   std::size_t max_pending_sends = 64;
   std::size_t max_pending_send_bytes = 1024 * 1024;
@@ -55,10 +55,12 @@ struct BackendEvent {
   std::string detail;
 };
 
-// Asynchronous WebSocket client. All network state lives on one io_context
-// thread. Send()/Close() are the only thread-safe entry points; they post to
-// that thread. Events are delivered through the bounded queue returned by
-// events(). There is no reconnect, retry, or automatic replay.
+// Asynchronous WebSocket client built on WinHTTP: the Windows WebSocket API
+// performs the HTTP upgrade and the frame layer. A command thread owns connect,
+// sends and close; a receive thread blocks in WinHttpWebSocketReceive. Send()
+// and Close() are the only thread-safe entry points and never block the caller.
+// Events are delivered through the bounded queue returned by events(). There is
+// no reconnect, retry, or automatic replay.
 class BackendClient {
  public:
   explicit BackendClient(BackendOptions options);

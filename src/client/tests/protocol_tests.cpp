@@ -1,6 +1,3 @@
-#include <boost/json.hpp>
-#include <boost/system/error_code.hpp>
-
 #include <cstddef>
 #include <exception>
 #include <iostream>
@@ -70,67 +67,49 @@ std::string make_frame(std::string_view session_id_json,
          std::string(type) + "\",\"payload\":" + std::string(payload_json) + "}";
 }
 
-boost::json::object parse_object(std::string_view text, int line) {
-  boost::system::error_code ec;
-  const boost::json::value value =
-      boost::json::parse(boost::json::string_view(text.data(), text.size()), ec);
-  if (ec || !value.is_object()) {
-    std::cerr << "line " << line << ": encoded output is not a JSON object\n";
-    ++g_failures;
-    return {};
-  }
-  return value.as_object();
+std::string expected_frame(std::string_view session_id, std::string_view request_id,
+                           std::string_view type, std::string_view payload_json) {
+  return "{\"protocol_version\":\"0.1\",\"session_id\":\"" +
+         std::string(session_id) + "\",\"request_id\":\"" +
+         std::string(request_id) + "\",\"type\":\"" + std::string(type) +
+         "\",\"payload\":" + std::string(payload_json) + "}";
 }
 
-std::string string_field(const boost::json::object& object, const char* key, int line) {
-  const boost::json::value* value = object.if_contains(key);
-  if (value == nullptr) {
+// Encoded ids, types and text are plain UTF-8 (no escapes), so a quote scan is
+// enough and keeps the tests independent of any JSON library.
+std::string json_string_field(std::string_view raw, std::string_view key,
+                              int line) {
+  const std::string needle = "\"" + std::string(key) + "\":\"";
+  const auto pos = raw.find(needle);
+  if (pos == std::string_view::npos) {
     std::cerr << "line " << line << ": missing field " << key << "\n";
     ++g_failures;
     return {};
   }
-  if (!value->is_string()) {
-    std::cerr << "line " << line << ": field " << key << " is not a string\n";
+  const auto start = pos + needle.size();
+  const auto end = raw.find('"', start);
+  if (end == std::string_view::npos) {
+    std::cerr << "line " << line << ": unterminated field " << key << "\n";
     ++g_failures;
     return {};
   }
-  const auto& text = value->as_string();
-  return std::string(text.c_str(), text.size());
+  return std::string(raw.substr(start, end - start));
 }
 
 std::string text_field(const std::string& raw, int line) {
-  const auto frame = parse_object(raw, line);
-  const boost::json::value* payload = frame.if_contains("payload");
-  if (payload == nullptr || !payload->is_object()) {
-    std::cerr << "line " << line << ": missing payload object\n";
-    ++g_failures;
-    return {};
-  }
-  return string_field(payload->as_object(), "text", line);
+  return json_string_field(raw, "text", line);
 }
 
 void test_encode_user_message() {
   const std::string raw = client::encode_user_message("sess_1", "req_1", u8"  你好  ");
-  const auto frame = parse_object(raw, __LINE__);
-  CHECK(frame.size() == 5u);
-  CHECK(string_field(frame, "protocol_version", __LINE__) == "0.1");
-  CHECK(string_field(frame, "session_id", __LINE__) == "sess_1");
-  CHECK(string_field(frame, "request_id", __LINE__) == "req_1");
-  CHECK(string_field(frame, "type", __LINE__) == "user_message");
+  CHECK(raw == expected_frame("sess_1", "req_1", "user_message",
+                              u8"{\"text\":\"你好\"}"));
   CHECK(text_field(raw, __LINE__) == u8"你好");
 }
 
 void test_encode_cancel() {
   const std::string raw = client::encode_cancel("sess_1", "req_1");
-  const auto frame = parse_object(raw, __LINE__);
-  CHECK(frame.size() == 5u);
-  CHECK(string_field(frame, "type", __LINE__) == "cancel");
-  const boost::json::value* payload = frame.if_contains("payload");
-  CHECK(payload != nullptr);
-  if (payload != nullptr) {
-    CHECK(payload->is_object());
-    CHECK(payload->is_object() && payload->as_object().size() == 0u);
-  }
+  CHECK(raw == expected_frame("sess_1", "req_1", "cancel", "{}"));
 }
 
 void test_text_limits_and_frame_size() {
@@ -372,6 +351,29 @@ void test_decode_rejects() {
           make_frame(quoted("s"), quoted("r"), "done", "[]")));
 }
 
+// The Python backend serialises with ensure_ascii-style escapes, so \u sequences
+// (including surrogate pairs) must decode; out-of-range integers must not wrap.
+void test_decode_json_escapes_and_seq_range() {
+  const auto escaped = client::decode_server_message(
+      make_frame(quoted("s"), quoted("r"), "text_delta",
+                 R"({"seq":1,"text":"\u4f60\u597d\ud83d\ude00"})"));
+  CHECK(escaped.text == u8"你好😀");
+  CHECK(escaped.seq == 1);
+
+  CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage,
+                    client::decode_server_message(
+                        make_frame(quoted("s"), quoted("r"), "text_delta",
+                                   R"({"seq":0,"text":"\ud800"})")));
+  CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage,
+                    client::decode_server_message(
+                        make_frame(quoted("s"), quoted("r"), "text_delta",
+                                   R"({"seq":18446744073709551615,"text":"x"})")));
+  CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage,
+                    client::decode_server_message(
+                        make_frame(quoted("s"), quoted("r"), "text_delta",
+                                   R"({"seq":1.5,"text":"x"})")));
+}
+
 void test_frame_limit() {
   std::string payload = R"({"seq":0,"text":")";
   payload.append(client::kMaxFrameBytes, 'a');
@@ -443,6 +445,7 @@ int main() {
   test_decode_done();
   test_decode_error();
   test_decode_rejects();
+  test_decode_json_escapes_and_seq_range();
   test_frame_limit();
   test_helper_mappings();
 
