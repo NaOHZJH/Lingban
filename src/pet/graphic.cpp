@@ -7,29 +7,11 @@
 #define NOMINMAX
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#include "include/shader.hpp"
 
 namespace
 {
     Log *errorLog = nullptr;
-
-    const char *VERT_SRC = R"(#version 330 core
-layout (location = 0) in vec2 aPos;
-layout (location = 1) in vec2 aUv;
-out vec2 vUv;
-void main()
-{
-    vUv = aUv;
-    gl_Position = vec4(aPos, 0.0, 1.0);
-})";
-
-    const char *FRAG_SRC = R"(#version 330 core
-in vec2 vUv;
-uniform sampler2D uTex;
-out vec4 FragColor;
-void main()
-{
-    FragColor = texture(uTex, vUv);
-})";
 
     unsigned int compile(Log &logger, GLenum type, const char *src)
     {
@@ -55,8 +37,6 @@ void main()
         }
     }
 
-    // 本机驱动给出的像素格式没有 alpha 通道(GL_ALPHA_BITS=0), 交给 DWM 的窗口表面必然不透明,
-    // 透明区只能显示成黑底。改为 layered 窗口: 自己回读预乘 BGRA 写进 DIB, 再交给 DWM 合成
     struct LayeredSurface
     {
         HWND window = nullptr;
@@ -174,6 +154,8 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
 
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "uTex"), 0);
+    glUniform1i(glGetUniformLocation(program, "uNext"), 1);
+    glUniform1f(glGetUniformLocation(program, "uMix"), 0.0f);
     glUseProgram(0);
 
     const float quad[] = {
@@ -280,15 +262,64 @@ unsigned int Graphic::loadTexture(const char *path)
     return texture;
 }
 
-void Graphic::draw(unsigned int texture)
+void Graphic::draw(unsigned int texture, unsigned int next, float mix)
 {
     if (texture == 0)
-    {
         return;
-    }
     glUseProgram(program);
+    glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture); // 四边形铺满窗口, 贴图直接拉伸到窗口大小
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, next != 0 ? next : texture); // 没有下一帧就重复当前帧, mix=0 时结果相同
+    glUniform1f(glGetUniformLocation(program, "uMix"), mix);
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);
+}
+
+unsigned int Graphic::blendTexture(unsigned int a, unsigned int b, float mix)
+{
+    if (a == 0 || b == 0)
+        return a;
+    int width = 0, height = 0;
+    glBindTexture(GL_TEXTURE_2D, a);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
+    if (width <= 0 || height <= 0)
+        return a;
+
+    unsigned int texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    unsigned int framebuffer = 0;
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+    int viewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    if (complete)
+    {
+        glViewport(0, 0, width, height);
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f); // 预乘 alpha: 全透明必须是 0,0,0,0
+        glClear(GL_COLOR_BUFFER_BIT);
+        draw(a, b, mix);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    glDeleteFramebuffers(1, &framebuffer);
+    glActiveTexture(GL_TEXTURE0);
+    if (complete == false) // 烘焙不出就用关键帧本身, 画面退回硬切但不会坏
+    {
+        glDeleteTextures(1, &texture);
+        return a;
+    }
+    return texture;
 }

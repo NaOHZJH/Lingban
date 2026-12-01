@@ -22,7 +22,8 @@ public:
     ~Graphic();
     void clear();
     unsigned int loadTexture(const char *path);
-    void draw(unsigned int texture);
+    void draw(unsigned int texture, unsigned int next = 0, float mix = 0.0f);
+    unsigned int blendTexture(unsigned int a, unsigned int b, float mix); // 预乘 alpha 线性混合, 烘焙中间帧用
     void swapBuffers();
     void pollEvents()
     {
