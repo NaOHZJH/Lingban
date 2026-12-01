@@ -8,27 +8,26 @@
 | --- | --- |
 | 语言标准 | C++17 |
 | 构建系统 | CMake ≥ 3.20 |
-| 依赖 | Boost 1.86.0：Boost.Asio、Boost.Beast、Boost.JSON；系统线程库 |
-| 依赖获取 | 优先本地 Boost；未找到时由 CMake FetchContent 下载固定版本 1.86.0 |
+| 依赖 | Windows 原生 WinHTTP（系统库，链接 `winhttp.lib`）；协议 JSON 使用随仓库分发的 nlohmann/json v3.12.0 单头文件（MIT，`third_party/nlohmann/json.hpp`） |
+| 依赖获取 | 无需下载或安装：头文件随源码分发，WinHTTP 由 Windows SDK 提供 |
 | 测试 | CTest + 无第三方测试框架的断言程序；Python mock 后端联调脚本 |
 
-固定 Boost 1.86.0 与 FetchContent 是本轮客户端实施选择，不改变《AI 服务端技术约束》中已确认的选型记录。构建不会全局安装 Boost，依赖产物位于构建目录或用户指定的本地路径。
+网络通信使用 Windows 原生 WinHTTP WebSocket（2026-12-01 确认），构建不联网、不安装任何第三方库，只要求 Windows 8 及以上。该变更记录见《AI 服务端技术约束》的「2026-12-01 客户端网络库变更确认」。
 
 ## 目录结构
 
 ```text
-client/
+src/client/
   CMakeLists.txt
   README.md
+  protocol.cpp              # 协议编解码
+  backend_client.cpp        # WinHTTP WebSocket 客户端
+  controller.cpp            # 会话、请求、取消与片段排序
   include/desktop_pet/client/
     protocol.hpp            # 协议类型、编解码接口
     event_queue.hpp         # 有界、线程安全、终态优先的事件队列
     backend_client.hpp      # 异步 WebSocket 客户端
     controller.hpp          # 会话、请求、取消与片段排序
-  src/
-    protocol.cpp
-    backend_client.cpp
-    controller.cpp
   tests/
     CMakeLists.txt
     protocol_tests.cpp
@@ -42,14 +41,12 @@ client/
 
 ## 构建
 
-以下命令在仓库根目录执行，`client/build` 为构建目录（已加入 `.gitignore`）。要求本机已有 CMake 3.20 以上和可用的 C++17 编译器（MSVC、GCC 或 Clang）。
-
-首次配置默认使用 FetchContent 下载 Boost 1.86.0，需要网络；构建目录中会缓存依赖。
+以下命令在仓库根目录执行，`src/client/build` 为构建目录（已加入 `.gitignore`）。要求 Windows 8 以上、CMake 3.20 以上和可用的 C++17 编译器（MSVC 或 MinGW）。配置与构建都不需要网络。
 
 ```powershell
-cmake -S client -B client/build
-cmake --build client/build --config Debug
-ctest --test-dir client/build -C Debug --output-on-failure
+cmake -S src/client -B src/client/build
+cmake --build src/client/build --config Debug
+ctest --test-dir src/client/build -C Debug --output-on-failure
 ```
 
 也可以从仓库根目录构建（顶层 `CMakeLists.txt` 为可选入口）：
@@ -60,23 +57,11 @@ cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-### 使用本地 Boost
+### 第三方依赖
 
-避免下载或使用机器上已有的 Boost 1.86：
+唯一的第三方头文件是 `third_party/nlohmann/json.hpp`（nlohmann/json v3.12.0，MIT，SHA-256 `AAF127C04CB31C406E5B04A63F1AE89369FCCDE6D8FA7CDDA1ED4F32DFC5DE63`），由 `protocol.cpp` 以 `#include <nlohmann/json.hpp>` 使用，包含路径是目标私有的，不会传给依赖方。许可证见 `third_party/nlohmann/LICENSE.MIT`。
 
-```powershell
-# Boost 安装前缀，需包含 BoostConfig.cmake（例如 b2 install --prefix=... 的产物）
-cmake -S client -B client/build -DDESKTOP_PET_BOOST_ROOT=C:/local/boost-1.86.0
-
-# 或 Boost 源码根目录（含顶层 CMakeLists.txt）
-cmake -S client -B client/build -DDESKTOP_PET_BOOST_ROOT=C:/src/boost_1_86_0
-```
-
-`DESKTOP_PET_BOOST_ROOT` 为空时，CMake 先尝试 `find_package(Boost 1.86 CONFIG COMPONENTS json asio beast)`；仍找不到且 `DESKTOP_PET_FETCH_BOOST=ON` 时下载。完全离线时可预先准备源码并指定 `FETCHCONTENT_SOURCE_DIR_BOOST`，或关闭下载并确保本地 Boost 可用：
-
-```powershell
-cmake -S client -B client/build -DDESKTOP_PET_FETCH_BOOST=OFF -DDESKTOP_PET_BOOST_ROOT=C:/local/boost-1.86.0
-```
+升级该头文件时替换文件并更新上面的 SHA-256，然后重跑 CTest；协议行为若变化需重新对照后端 `src/ai_service/protocol/models.py`。
 
 ## 模块
 
@@ -95,15 +80,15 @@ cmake -S client -B client/build -DDESKTOP_PET_FETCH_BOOST=OFF -DDESKTOP_PET_BOOS
 
 ### BackendClient
 
-- 独立网络线程运行一个 `asio::io_context`；连接、解析、握手、读写和定时器只在该线程访问。
-- `Send()` / `Close()` 线程安全：通过 `asio::post` 投递到网络线程。
-- 连接、握手、关闭分别有超时；关闭超时从 `Close()`/`RequestClose()` 开始计时，关闭采用异步关闭握手，超时后强制关闭并产生事件。
-- 关闭时不取消未完成的读操作：等待进行中的写完成后发起 `async_close`，避免先把 socket 取消掉导致无法完成关闭握手。
-- 单个异步读循环；Beast `read_message_max` 限制 64 KiB；非文本帧按协议错误关闭。
-- 串行写队列；每条发送缓冲区由完成回调持有，直到写操作完成。
-- `Send()` 积压（含已 post 未执行、排队和在途）按数量和字节数有界；超限产生 `send queue overflow` 断线事件，不静默丢帧。
-- 内部用代际编号过滤过期回调；不自动重连、不自动重发、不重放。
-- 析构时停止新命令、尝试有界关闭、等待网络线程退出后释放资源；网络线程抛异常时也会投递断线事件。
+- 用 WinHTTP 完成 HTTP Upgrade（`WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET` → `WinHttpSendRequest`/`WinHttpReceiveResponse` → 校验 101 → `WinHttpWebSocketCompleteUpgrade`）；握手、分帧与 ping/pong 由系统完成，不自行实现。
+- 命令线程负责连接、发送与关闭，接收线程阻塞在 `WinHttpWebSocketReceive`；一次只有一个接收操作，片段在本地拼装。
+- `Send()` / `Close()` 线程安全且不阻塞调用方：只把命令放入队列，由命令线程执行。
+- 连接、握手、关闭分别有超时（`WinHttpSetTimeouts`、`WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT`）；连接建立后接收不设超时，避免空闲会话被误断。
+- 接收侧累计片段，超过 64 KiB 按 1009 关闭；二进制帧按 1003 关闭；服务端关闭帧会回一个正常关闭并报告 `kRemoteClose`。
+- 串行写队列；发送在命令线程一次一帧执行，句柄只在两个线程都退出后释放。
+- `Send()` 积压（含已排队未发送和在途）按数量和字节数有界；超限产生 `send queue overflow` 断线事件，不静默丢帧。
+- 不自动重连、不自动重发、不重放；仅支持 `ws://`，`wss://` 等正式端口与鉴权确定后再加。
+- 析构时停止新命令、尝试有界关闭、等待线程退出后释放句柄；网络线程抛异常时也会投递断线事件，析构不会因对端无响应而挂起。
 
 ### EventQueue
 
@@ -113,7 +98,7 @@ cmake -S client -B client/build -DDESKTOP_PET_FETCH_BOOST=OFF -DDESKTOP_PET_BOOS
 
 ### ConversationController
 
-- 主线程状态机；不直接碰 Beast stream。
+- 主线程状态机；不直接碰 WinHTTP 句柄。
 - 连续对话沿用 `session_id`，每次新请求生成新的随机 `request_id`。
 - 单会话单在途请求；终态前拒绝新请求。
 - 点击取消后立即过滤该请求后续 `text_delta` 与 `emotion`，但仍接受 `done(completed|cancelled)` 与服务端终态竞态。
@@ -157,7 +142,7 @@ python -m ai_service --port 8000 --mock --config <临时配置.toml> --data-dir 
 联调脚本会自动创建临时目录和占位配置、启动 mock 后端，并运行三种场景：
 
 ```powershell
-.\.venv\Scripts\python.exe client\tests\run_integration.py --cli client/build/Debug/desktop_pet_ws_cli.exe
+.\.venv\Scripts\python.exe src\client\tests\run_integration.py --cli src/client/build/Debug/desktop_pet_ws_cli.exe
 ```
 
 脚本不读取真实密钥。覆盖正常流式回复、生成中取消、连接拒绝。忙碌、重复请求、乱序片段等由 `controller_tests` 覆盖。
@@ -215,5 +200,6 @@ while (controller.TryPopEvent(event)) {
 ## 当前状态
 
 - 已落盘：CMake 工程、协议编解码、BackendClient、ConversationController、EventQueue、调试 CLI、控制器/队列测试与联调脚本。
-- 已验证：Windows MSVC 19.44 / CMake 3.31 / Boost 1.86 Debug 构建；CTest 3 组；mock 集成 3 项；后端回归 80 项。
+- 已验证：Windows MSVC / CMake Debug 构建；CTest 3 组通过；WinHTTP 网络层用本地 WebSocket 服务端验证了握手、文本收发、`\u` 转义解码、关闭握手与连接拒绝。
+- 待验证：与仓库 Python 后端的完整 mock 联调（需先 `python -m venv .venv` 并安装 fastapi/uvicorn）、Release 构建、MinGW 构建、真实模型联调与真实网络中的超时/洪泛场景。
 - 未实现且不在本轮范围：正式后端进程管理、鉴权、端口发现、GLFW 窗口/渲染、打包与安装。

@@ -6,11 +6,11 @@
 
 ## 已确认的选型与职责
 
-- 客户端采用 C++ + GLFW；网络通信采用 Boost.Asio + Boost.Beast。
+- 客户端采用 C++ + GLFW；网络通信采用 Windows 原生 WinHTTP WebSocket（2026-12-01 确认，取代原 Boost.Asio + Boost.Beast）。
 - Python 后端保留 FastAPI WebSocket，通过 JSON 文本消息提供服务。
 - 用户负责 Python AI 服务、C++ 客户端通信模块与双端联调；职责范围不包含窗口、界面和角色渲染。
 - 正式应用由 C++ 客户端启动并管理独立后端进程，继续交付完整 PyInstaller onedir 目录。
-- 不引入 Qt 6 作为通信依赖，不自行实现 WebSocket 握手与分帧。
+- 不引入 Qt 6 作为通信依赖，不自行实现 WebSocket 握手与分帧（握手、分帧、ping/pong 由 WinHTTP 完成）。
 
 ## 本轮范围
 
@@ -20,7 +20,7 @@
 | --- | --- |
 | 独立通信库 | C++ 静态库，包含协议编解码、异步 WebSocket 客户端和请求控制器，不依赖窗口或界面 |
 | 调试 CLI | 仅供开发联调的命令行程序，使用同一通信库，不进入正式安装包 |
-| 异步网络 | Boost.Asio/Beast：连接、握手、异步读、串行写队列、关闭与错误事件 |
+| 异步网络 | WinHTTP WebSocket：连接、握手、接收线程、串行写队列、关闭与错误事件 |
 | 请求控制 | 会话/请求标识、单会话单在途请求、取消、过期片段过滤、终态处理 |
 | 协议编解码 | 严格对齐 `src/ai_service/protocol/models.py`，含校验与单元测试 |
 | 测试 | 协议单元测试；网络与请求控制的可重复测试；与 Python mock 后端联调 |
@@ -42,28 +42,28 @@
 | --- | --- |
 | 语言标准 | C++17 |
 | 构建系统 | CMake ≥ 3.20 |
-| 依赖库 | Boost 1.86.0：Asio、Beast、JSON |
-| 依赖获取 | 优先本地 Boost；未找到时用 CMake FetchContent 下载固定版本 |
+| 依赖库 | Windows 原生：WinHTTP（系统库）；协议 JSON：随仓库分发的 nlohmann/json v3.12.0 单头文件（MIT） |
+| 依赖获取 | 无需下载或安装：`third_party/nlohmann/json.hpp` 随源码分发；WinHTTP 由 Windows SDK 提供 |
 | 产物 | `desktop_pet::client_protocol` 静态库、协议测试、后续网络/控制器库与 CLI |
 | 测试框架 | CTest + 无第三方框架的断言测试程序，减少额外依赖 |
 
-Boost 1.86.0 的固定版本与 FetchContent 方式是本次实施选择，不篡改既有约束历史。支持通过 `DESKTOP_PET_BOOST_ROOT` 指向本地 Boost 安装前缀或源码根目录，避免全局安装；也允许用 `FETCHCONTENT_SOURCE_DIR_BOOST` 指定离线源码。构建不修改系统环境或全局包目录。
+Boost 1.86.0 的固定版本与 FetchContent 方式已由 2026-12-01 的确认取代：客户端改用 WinHTTP WebSocket 与 nlohmann/json 单头文件，构建不联网、不安装任何第三方库，只要求 Windows 8 及以上。
 
-如果本地编译器或平台无法使用 Boost 1.86.0，需要先说明原因并按技术约束的变更规则向用户确认，不自行替换版本或换用其他网络库。
+如果本地平台无法使用 WinHTTP WebSocket API（低于 Windows 8），需要先说明原因并按技术约束的变更规则向用户确认，不自行换回其他网络库。
 
 ## 工程结构与构建
 
 ```text
-client/
+src/client/
   CMakeLists.txt
   README.md
+  protocol.cpp
+  backend_client.cpp
+  controller.cpp
   include/desktop_pet/client/protocol.hpp        # 协议类型与编解码接口
   include/desktop_pet/client/event_queue.hpp     # 有界线程安全事件队列
   include/desktop_pet/client/backend_client.hpp  # 异步 WebSocket 客户端
   include/desktop_pet/client/controller.hpp      # 会话/请求状态机
-  src/protocol.cpp
-  src/backend_client.cpp
-  src/controller.cpp
   tests/CMakeLists.txt
   tests/protocol_tests.cpp
   tests/controller_tests.cpp
@@ -75,7 +75,7 @@ client/
 
 网络层测试采用与仓库 mock 后端的集成脚本，不额外引入 C++ 测试框架；控制器和事件队列使用无第三方依赖的断言测试程序。
 
-顶层 `CMakeLists.txt` 是可选入口，默认加入 `client/`；也可以直接配置 `client/`。构建、测试、本地 Boost 和离线依赖说明见 [client/README.md](../client/README.md)。
+顶层 `CMakeLists.txt` 是可选入口，默认加入 `src/client/`；也可以直接配置 `src/client/`。构建、测试与依赖说明见 [src/client/README.md](../src/client/README.md)。
 
 ## 模块划分
 
@@ -117,15 +117,15 @@ client/
 
 BackendClient 负责：
 
-- 在独立网络线程运行 `asio::io_context`，所有连接状态只在该线程访问。
-- 异步解析、TCP 连接、WebSocket 握手到用户传入的 URL（开发时默认路径 `/ws`，由参数传入，不内置正式端口）。
-- 单个异步读循环；一次只保留一个未完成读操作。
-- 串行写队列；发送缓冲区保留到对应异步写完成，不并发写同一连接。
-- 使用 Beast 的读上限拒绝超过 64 KiB 的消息；非文本帧按协议错误处理。
-- 配置连接、握手、关闭超时；启用 WebSocket ping/pong 但不新增应用层心跳。
+- 在独立命令线程完成连接与握手，再启动一个接收线程阻塞在 `WinHttpWebSocketReceive`；连接状态只在命令线程变更，接收线程只读。
+- 用 WinHTTP 完成 HTTP Upgrade（`WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET` → `WinHttpSendRequest` → `WinHttpReceiveResponse` → 校验 101 → `WinHttpWebSocketCompleteUpgrade`）到用户传入的 URL（开发时默认路径 `/ws`，由参数传入，不内置正式端口）。
+- 单个接收循环；一次只保留一个未完成读操作，片段在本地拼装。
+- 串行写队列；发送在命令线程执行，一次只发一帧，不并发写同一连接。
+- 接收侧自行累计片段并按 64 KiB 上限拒绝超长消息；二进制帧按协议错误处理（1003），超长按 1009 关闭。
+- 配置连接、握手、关闭超时（`WinHttpSetTimeouts` 与 `WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT`）；连接建立后接收不设超时，避免空闲会话被误断；ping/pong 由 WinHTTP 处理，不新增应用层心跳。
 - 提供连接成功、原始文本帧、关闭、网络错误事件。
 - 不自动重连、不自动重发；断线后由上层结束等待。
-- 关闭时停止接收新命令，执行关闭握手，等待网络线程退出，再释放资源。
+- 关闭时停止接收新命令，排空写队列后执行关闭握手，等待两个线程退出，再释放句柄。
 
 完成判据：
 
@@ -135,7 +135,7 @@ BackendClient 负责：
 - 超过 64 KiB 的输入帧被拒绝并按约定处理。
 - 网络等待期间调用线程不被阻塞。
 
-当前状态：实现与接口源码已落盘，已在 Windows MSVC Debug 构建并完成 mock 联调。连接、握手、关闭超时；关闭超时从 `RequestClose` 起算，保留未完成读，写完成后发起关闭握手；发送积压（含已 post 未执行）按数量和字节有界，溢出显式断线；内部回调用代际编号过滤；串行写缓冲区生命周期；原始帧队列溢出时主动断开以产生终态。
+当前状态：实现与接口源码已落盘，已在 Windows MSVC Debug 构建，并用本地 WebSocket mock 服务端验证握手、发送、接收（含 `\u` 转义中文）、关闭与连接拒绝。连接、握手、关闭超时；关闭超时由 `RequestClose` 起算，排空写队列后发起关闭握手；发送积压（含已排队未发送）按数量和字节有界，溢出显式断线；串行写缓冲区生命周期；原始帧队列溢出时主动断开以产生终态。
 
 ### 步骤 3：请求控制
 
@@ -192,7 +192,7 @@ CLI 仅用于开发调试与验收，不作为交付产物，不进入正式安�
 
 - 定义线程安全的 `EventQueue`，网络线程 `post`，GLFW 主线程在每帧调用 `drain`/`poll`。
 - 事件包含连接状态、文本片段、情绪、完成、错误和关闭。
-- 主线程通过 `asio::post` 提交发送、取消和关闭命令，不直接操作 Beast stream。
+- 主线程调用 `Send()`/`Close()` 提交发送、取消和关闭命令，不直接操作 WinHTTP 句柄。
 - 通信库不链接 GLFW；宿主接入时在主循环固定位置调用消费方法。
 - 不添加渲染或动画逻辑；没有现成 GLFW 宿主时不创建窗口。
 
@@ -207,7 +207,7 @@ CLI 仅用于开发调试与验收，不作为交付产物，不进入正式安�
 
 | 项目 | 验收内容 | 状态 |
 | --- | --- | --- |
-| 构建 | 本地 Boost 与 FetchContent 两条路径均可配置、构建 | 待执行 |
+| 构建 | 无外部依赖，直接配置、构建（WinHTTP + 随仓库分发的 nlohmann/json） | 待执行 |
 | 协议 | 单元测试覆盖字段、UTF-8、长度、帧大小、错误帧与情绪回退 | 源码已落盘，待执行 |
 | 网络 | 连接、发送、接收、关闭、拒绝、超时、64 KiB 限制 | 源码与联调脚本已落盘，待执行 |
 | 请求控制 | 完成、取消、迟到片段、忙、重复、消息级/请求级错误 | 源码与单元测试已落盘，待执行 |
@@ -237,8 +237,8 @@ C++ 侧以 `src/ai_service/protocol/models.py` 为唯一对齐基准：
 ## 线程与异步模型
 
 - GLFW 主线程处理窗口事件、输入和渲染。
-- 独立网络线程运行 Asio `io_context`，统一持有连接及网络状态。
-- 主线程使用 `asio::post` 投递发送、取消和关闭命令；网络回调通过线程安全事件队列把结果交给主线程。
+- 独立命令线程负责连接、发送与关闭，携带网络状态；接收线程阻塞在 `WinHttpWebSocketReceive`。
+- 主线程调用 `Send()`/`Close()` 投递命令；网络线程通过线程安全事件队列把结果交给主线程。
 - 同一连接的异步写操作由发送队列串行执行，发送缓冲区保留到写操作完成。
 - 不在渲染线程执行阻塞式连接、读取或重连等待；不从网络回调直接操作窗口与渲染对象。
 - 退出时停止接收新操作，有序关闭连接，等待网络线程结束，再销毁资源。连接、关闭和重连的超时及队列容量在实现时明确。
@@ -274,16 +274,17 @@ C++ 侧以 `src/ai_service/protocol/models.py` 为唯一对齐基准：
 
 - 已落盘：客户端 CMake 工程、协议编解码、BackendClient、ConversationController、EventQueue、调试 CLI、控制器/队列测试、mock 后端联调脚本与构建说明。
 - 本版不支持重启连接或多代连接：断线后需宿主显式重建 `BackendClient` 与 `ConversationController`，没有自动重放或自动恢复。
-- 已验证：Windows MSVC 19.44 / CMake 3.31 / Boost 1.86 Debug 构建，CTest 3 组、mock 集成 3 项、Python 后端回归 80 项通过。
-- 待验证：GCC/Clang、Release、本地已安装 Boost 路径、真实模型联调，以及真实网络中的握手/关闭超时、队列洪泛和断线重建。
+- 已验证：Windows MSVC 19.44 / CMake 3.31 Debug 构建，CTest 3 组通过；WinHTTP 网络层已用本地 WebSocket 服务端验证握手、收发、关闭与连接拒绝。
+- 待验证：GCC/Clang、Release、与仓库 Python 后端的完整 mock 联调（需先创建 venv 安装 fastapi/uvicorn）、真实模型联调，以及真实网络中的握手/关闭超时、队列洪泛和断线重建。
 - 未实现且不在本轮范围：后端进程管理、鉴权、端口发现、GLFW 窗口与渲染、打包与安装环境验收。
 - 本节记录已执行结果；前文未覆盖的验收用例仍待执行，不因源码落盘而视为通过。
 
 ## 参考资料
 
-- [Boost.Beast WebSocket](https://www.boost.org/latest/libs/beast/doc/html/beast/using_websocket.html)
+- [WinHTTP WebSocket API](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpwebsocketcompleteupgrade)
+- [nlohmann/json](https://json.nlohmann.me/)
 - [GLFW 线程与事件处理约束](https://www.glfw.org/docs/latest/intro)
 - [项目技术约束](AI服务端技术约束.md)
 - [通信协议 v0.1](communication-protocol.md)
 - [会话数据结构 v0.1](session-data-model.md)
-- [客户端工程构建说明](../client/README.md)
+- [客户端工程构建说明](../src/client/README.md)

@@ -191,6 +191,6 @@ AGENTS.md                  # 项目执行约定
 
 ## C++ 客户端对接
 
-客户端采用 C++ + GLFW，网络通信使用 Boost.Asio + Boost.Beast。用户负责 Python 后端、C++ 通信模块与双端联调。
+客户端采用 C++ + GLFW，网络通信使用 Windows 原生 WinHTTP WebSocket（2026-12-01 起，取代 Boost.Asio + Boost.Beast）。用户负责 Python 后端、C++ 通信模块与双端联调。
 
-本轮客户端实施选择为 C++17、CMake 与 Boost 1.86.0（CMake FetchContent 固定版本或使用本地 Boost），不改变已确认的技术约束。`client/` 下已落盘协议编解码、异步 WebSocket 客户端、请求控制器、有界事件队列、调试 CLI、控制器/队列测试与 mock 后端联调脚本；已通过 Windows MSVC Debug 构建、CTest 三组测试及 mock 后端三项集成测试；真实模型联调与正式客户端集成仍待完成。构建方法见 [client/README.md](client/README.md)，分步规划与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。
+本轮客户端实施选择为 C++17、CMake、WinHTTP 与随仓库分发的 nlohmann/json 单头文件，构建不联网、不安装任何第三方库。`src/client/` 下已落盘协议编解码、WinHTTP WebSocket 客户端、请求控制器、有界事件队列、调试 CLI、控制器/队列测试与 mock 后端联调脚本；已通过 Windows MSVC Debug 构建与 CTest 三组测试，并用本地 WebSocket 服务端验证握手、收发与关闭；Python 后端联调与正式客户端集成仍待完成。构建方法见 [src/client/README.md](src/client/README.md)，分步规划与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。
