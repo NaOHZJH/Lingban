@@ -5,8 +5,8 @@ This script only uses the mock backend and a temporary synthetic config. It
 does not read real credentials and is not part of the client distribution.
 
 Example:
-    python client/tests/run_integration.py \
-        --cli client/build/Debug/desktop_pet_ws_cli.exe
+    python src/client/tests/run_integration.py \
+        --cli src/client/build/Debug/desktop_pet_ws_cli.exe
 """
 
 import argparse
@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 # Local health checks must not be redirected through an environment proxy.
 HEALTH_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
