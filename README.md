@@ -88,9 +88,9 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 .\.venv\Scripts\python.exe -m pip check
 ```
 
-测试覆盖：配置加载与路径、协议解析与错误帧、内存会话与历史裁剪、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、非法启动参数非零退出、文件日志与请求记录、真实模型流式与用量捕获。
+测试覆盖：配置加载与路径、协议解析与错误帧、内存会话与历史裁剪、上下文预算组装、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、非法启动参数非零退出、文件日志与请求记录、真实模型流式与用量捕获。
 
-当前 63 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、端口占用时非零退出、Uvicorn 正常关闭及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
+当前 118 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、端口占用时非零退出、Uvicorn 正常关闭及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
 
 ## 日志与请求记录
 
@@ -101,7 +101,18 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 | `ai_service.log` | 应用事件日志（纯文本，带时间/级别/来源），滚动 5MB × 3 份 |
 | `requests.jsonl` | 每个请求一条 JSON 记录，仅元数据，不含对话正文 |
 
-请求记录字段：`session_id`、`request_id`、`status`（completed/cancelled/failed）、`error_code`、`duration_ms`、`input_chars`、`usage`（token 用量，端点不支持时为 `null`）。默认不记录完整对话内容。日志级别复用配置的 `[logging].level`；滚动大小与备份数为固定默认值，暂不支持配置。
+请求记录字段：`session_id`、`request_id`、`status`（completed/cancelled/failed）、`error_code`、`duration_ms`、`input_chars`、`prompt_tokens_estimated`（预算估算值，可与 `usage.prompt_tokens` 对照校准）、`usage`（token 用量，端点不支持时为 `null`）。默认不记录完整对话内容。日志级别复用配置的 `[logging].level`；滚动大小与备份数为固定默认值，暂不支持配置。
+
+## 上下文预算
+
+每次请求按 `context_window − max_output_tokens − 512` 计算输入预算（token）：
+
+- token 数按保守启发式估算：CJK 字符 1.5 token/字，其余 0.25 token/字，每条消息另加 4。
+- 组装顺序为「人格 + 最近历史 + 当前输入」，历史按整轮从新到旧保留，放不下即丢弃最早轮次；**组装期裁剪不删除会话历史**，存储上限（50 轮 / 32,768 字符）独立生效。
+- 当前输入连最小上下文都放不下时，返回消息级 `INVALID_INPUT`，不创建会话、不中断其他请求。
+- 调用模型时携带 `max_tokens = max_output_tokens`，为输出预留空间。
+
+估算值记录在 `requests.jsonl` 的 `prompt_tokens_estimated` 字段，可与实测 `usage.prompt_tokens` 对照，用于调整模型参数。启发式压缩与滚动摘要尚未实现。
 
 ## 常见问题
 
@@ -127,7 +138,8 @@ src/ai_service/
   paths.py                 # 用户路径与资源路径
   logging_setup.py         # 文件日志与请求记录
   api/ws.py                # WebSocket 端点与请求任务
-  core/persona.py          # 人格加载与上下文组装
+  core/context.py          # 上下文预算与消息组装
+  core/persona.py          # 人格加载
   core/requests.py         # 连接、请求注册与取消
   core/sessions.py         # 内存会话与历史裁剪
   llm/base.py              # 异步 LLM 接口
@@ -142,6 +154,7 @@ tests/
   test_app.py              # 健康检查及生命周期
   test_cli.py              # 启动参数与退出码
   test_config.py           # 配置与路径
+  test_context.py          # 上下文预算与组装
   test_logging.py          # 文件日志与请求记录
   test_openai_llm.py       # 真实模型接入
   test_protocol.py         # 协议解析与帧
@@ -154,9 +167,9 @@ AGENTS.md                  # 项目执行约定
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、文件日志/请求记录与情绪输出；不包含持久化存储、PyInstaller 打包和客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、上下文预算、文件日志/请求记录与情绪输出；不包含持久化存储、PyInstaller 打包和客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。后续按上下文细化、持久化、打包与客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端启动；当前尚无打包产物或集成启动命令。
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。上下文预算已实现：按 token 估算裁剪历史并预留输出上限（见「上下文预算」）；启发式压缩与滚动摘要留待后续。后续按持久化、打包与客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端启动；当前尚无打包产物或集成启动命令。
 
 ## 相关文档
 
@@ -180,6 +193,8 @@ AGENTS.md                  # 项目执行约定
 `[model]` 必填 `base_url`、`model`；
 `api_key`（明文密钥）与 `api_key_env`（环境变量名）必须且只能提供一项。
 `timeout_seconds` 默认 60，必须为有限正数。
+`context_window` 默认 32768（上下文窗口，至少 4096）；`max_output_tokens` 默认 1024（单次输出上限）；
+两者均为整数，且 `context_window` 必须比 `max_output_tokens` 大 1536 以上。用途见「上下文预算」。
 `[logging].level` 默认 INFO，支持 DEBUG、INFO、WARNING、ERROR、CRITICAL。
 配置未知字段、语法错误、缺失或无效字段、密钥缺失会导致启动失败。
 日志和数据目录自动创建并检查可写性；配置对象的 repr 与校验错误不输出密钥。

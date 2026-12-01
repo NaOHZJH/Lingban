@@ -100,3 +100,12 @@ README.md
 - 情绪来源差异全部收敛在 LLM 适配层，统一通过 `LLMChunk.emotion` 交付；`ws.py` 与协议层零改动。
 - `MockLLM` 改为复用 `classify_emotion`；人格 `default.md` 追加情绪标记输出指令。
 - 当前 95 项测试及 `pip check` 通过；新增标记解析/规则分类单测与尾缓冲/兜底/跨边界 MockTransport 测试。
+
+## 2026-12-01 上下文预算（L1）
+
+- 新增 `src/ai_service/core/context.py`：`estimate_tokens`（CJK 1.5、其余 0.25，向上取整）、`ContextBudget`（`context_window − max_output_tokens − 512`）、`assemble_context`（人格 + 最近整轮历史 + 当前输入，整轮从新到旧保留）、`minimal_input_tokens` 与 `InputTooLarge`。
+- 配置新增 `[model].context_window`（默认 32768，≥4096）与 `max_output_tokens`（默认 1024，≥1），要求差值 ≥1536；`config.example.toml` 与 README 同步。
+- `ws.py`：请求创建前做最小预算检查，超预算返回消息级 `INVALID_INPUT` 且不创建会话；生成任务改用 `assemble_context`；请求记录新增 `prompt_tokens_estimated`。
+- `openai_compat.py`：调用携带 `max_tokens = max_output_tokens`。
+- 删除 `core/persona.py::build_messages`（由 `assemble_context` 取代），相应测试迁移至 `tests/test_context.py`。
+- 当前 118 项测试及 `pip check` 通过；覆盖估算、整轮裁剪、成对保持、边界、超预算拒绝与请求记录字段。

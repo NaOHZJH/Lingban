@@ -130,3 +130,9 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 ## 2026-11-30 情绪输出方案确认
 
 用户确认情绪输出采用方案 A（真实模型在回复末尾输出 `[emotion:<neutral|happy|sad|curious>]` 结构化标记）+ 统一接缝 + 规则兜底。服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。情绪来源差异收敛在 LLM 适配层，统一通过 `LLMChunk.emotion` 交付，不改动 WebSocket 与协议 v0.1 语义。此方案为未来切换独立情绪来源（二次分类或专用情绪模型）预留了接缝，但当前不引入额外调用。
+
+## 2026-12-01 上下文预算确认
+
+用户确认新增两个配置字段：`[model].context_window`（默认 32768，至少 4096）与 `[model].max_output_tokens`（默认 1024）；两者为整数，且 `context_window` 必须比 `max_output_tokens` 大 1536 以上。输入预算按 `context_window − max_output_tokens − 512` 计算。
+
+用户确认：当前输入连最小上下文（人格 + 当前输入）都放不下时，返回消息级 `INVALID_INPUT`，不创建会话，不采用静默截断。历史按整轮从新到旧在组装期裁剪，不删除会话存储；存储上限（50 轮 / 32,768 字符）保持不变。调用模型时携带 `max_tokens = max_output_tokens`。启发式压缩与滚动摘要不在本轮范围。
