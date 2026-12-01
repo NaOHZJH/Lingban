@@ -46,6 +46,16 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     persona: Persona = state.persona
     config: ServiceConfig = state.config
 
+    origin = websocket.headers.get("origin")
+    if (origin is not None) :
+        logger.warning(
+            "ws rejected browser origin=%r client=%s",
+            origin[:200],
+            websocket.client
+        )
+        await websocket.close(code=1008, reason="不接受浏览器来源")
+        return
+
     await websocket.accept()
     connection = Connection(websocket)
     logger.info("ws connected connection_id=%s", connection.connection_id)
