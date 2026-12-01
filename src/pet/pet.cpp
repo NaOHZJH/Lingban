@@ -1,4 +1,5 @@
 #include "include/anime.hpp"
+#include "include/chat.hpp"
 #include "include/dialog.hpp"
 #include "include/graphic.hpp"
 #include "include/tray.hpp"
@@ -110,7 +111,8 @@ int main(int args, char *argv[])
 
     GLFWwindow *window = graphic.getWindow();
     const int side = graphic.getSize();
-    Dialog dialog(window, logger);
+    Chat chat(logger); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
+    Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
     if (dialog.getStatus() == false)
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
@@ -204,6 +206,25 @@ int main(int args, char *argv[])
 
         bool walking = dragging == false && wander.update(window, side);
         dialog.follow(); // 气泡和输入框跟着桌宠走
+        chat.pump([&dialog](const Chat::Event &event) {
+            switch (event.type)
+            {
+            case Chat::Event::Type::kTextDelta:
+                dialog.replyChunk(event.text);
+                break;
+            case Chat::Event::Type::kDone:
+                dialog.replyEnd();
+                break;
+            case Chat::Event::Type::kError:
+                dialog.replyEnd(); // 回复写到一半出错时先把这行收尾
+                dialog.appendNotice(L"桌宠：（" + event.text + L"）");
+                break;
+            case Chat::Event::Type::kDisconnected:
+                dialog.replyEnd();
+                dialog.appendNotice(L"桌宠：（与后端的连接断开，正在重新寻找）");
+                break;
+            }
+        });
 
         anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图

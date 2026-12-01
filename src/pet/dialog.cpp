@@ -28,6 +28,8 @@ namespace
     WNDPROC bubbleEditProcOld = nullptr;
     bool acrylic = false; // 气泡背景: true=系统磨砂, false=layered 半透明
     int lastPetX = 0, lastPetY = 0; // 上次摆放时桌宠的位置, 没动就不用重摆
+    bool replyOpen = false; // 当前这段桌宠回复还没写换行
+    std::function<SendResult(const std::wstring &)> sendHandler; // Dialog 构造时注入的发送口
 
     int padPx = 0;         // 内边距(物理像素)
     int lineHeightPx = 0;  // 行高(物理像素)
@@ -102,35 +104,64 @@ namespace
         UpdateWindow(bubbleEdit);
     }
 
-    void append(const std::wstring &line)
+    // 往气泡末尾插文本(不带换行): 整行和流式片段都走这里
+    void insertText(const std::wstring &text)
     {
         SendMessageW(bubbleEdit, EM_SETREADONLY, FALSE, 0); // 只读框不接受 EM_REPLACESEL, 插入前临时解锁
         const int length = GetWindowTextLengthW(bubbleEdit);
         SendMessageW(bubbleEdit, EM_SETSEL, (WPARAM)length, (LPARAM)length);
-        const std::wstring text = line + L"\r\n";
         SendMessageW(bubbleEdit, EM_REPLACESEL, FALSE, (LPARAM)text.c_str());
         SendMessageW(bubbleEdit, EM_SCROLLCARET, 0, 0);
         SendMessageW(bubbleEdit, EM_SETREADONLY, TRUE, 0);
         growBubble();
+        // 高度没变时 growBubble 提前返回; layered 窗口的增量改动会留残影, 这里整块刷一次
+        InvalidateRect(bubbleEdit, nullptr, TRUE);
+        UpdateWindow(bubbleEdit);
     }
+
+    void append(const std::wstring &line) { insertText(line + L"\r\n"); }
 
     void placeInput();
     void placeBubble();
     void growInput();
 
+    void showBubble()
+    {
+        if (IsWindowVisible(bubbleWindow) != FALSE)
+            return;
+        placeBubble();
+        ShowWindow(bubbleWindow, SW_SHOWNOACTIVATE);
+    }
+
+    // 本地提示行: 错误、断线这类不是模型回复的内容
+    void notifyLine(const std::wstring &line)
+    {
+        showBubble();
+        append(line);
+    }
+
     void send()
     {
         wchar_t buffer[1024] = {};
         GetWindowTextW(inputEdit, buffer, 1024);
-        if (buffer[0] == 0)
+        if (buffer[0] == 0 || sendHandler == nullptr)
             return;
-        if (IsWindowVisible(bubbleWindow) == FALSE)
+        const std::wstring text(buffer);
+        const SendResult result = sendHandler(text);
+        if (result == SendResult::kNotConnected)
         {
-            placeBubble();
-            ShowWindow(bubbleWindow, SW_SHOWNOACTIVATE);
+            notifyLine(L"桌宠：（正在寻找后端服务，稍后再发一次）");
+            return; // 输入保留, 连上后直接重发
         }
-        append(std::wstring(L"你：") + buffer);
-        append(std::wstring(L"桌宠：") + buffer); // shortcut: 通信层还没接入, 先本地回显占位
+        if (result == SendResult::kBusy)
+        {
+            notifyLine(L"桌宠：（还在回复上一条，请稍候）");
+            return;
+        }
+        if (result != SendResult::kSent)
+            return; // 校验失败的细节由 kError 事件给出, 不在这里重复提示
+        showBubble();
+        append(L"你：" + text);
         SetWindowTextW(inputEdit, L"");
         growInput(); // WM_SETTEXT 不一定发 EN_CHANGE, 自己把输入窗收回一行
     }
@@ -288,8 +319,9 @@ namespace
     }
 } // namespace
 
-Dialog::Dialog(GLFWwindow *window, Log &logger)
+Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const std::wstring &)> sender)
 {
+    sendHandler = std::move(sender);
     petWindow = glfwGetWin32Window(window);
     const UINT dpi = GetDpiForWindow(petWindow);
     HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -453,5 +485,29 @@ bool Dialog::hovered()
     // layered 窗口按逐像素 alpha 命中, 压在角色的透明区会落到下层窗口; 子控件只认根窗口
     const HWND hit = GetAncestor(WindowFromPoint(point), GA_ROOT);
     return hit == petWindow || hit == inputWindow || hit == bubbleWindow;
+}
+
+void Dialog::replyChunk(const std::wstring &text)
+{
+    if (bubbleEdit == nullptr || text.empty())
+        return;
+    showBubble();
+    insertText(replyOpen ? text : L"桌宠：" + text); // 首片段补说话人前缀
+    replyOpen = true;
+}
+
+void Dialog::replyEnd()
+{
+    if (bubbleEdit == nullptr || replyOpen == false)
+        return;
+    replyOpen = false;
+    insertText(L"\r\n");
+}
+
+void Dialog::appendNotice(const std::wstring &text)
+{
+    if (bubbleEdit == nullptr)
+        return;
+    notifyLine(text);
 }
 

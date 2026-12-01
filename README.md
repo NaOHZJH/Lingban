@@ -193,4 +193,6 @@ AGENTS.md                  # 项目执行约定
 
 客户端采用 C++ + GLFW，网络通信使用 Windows 原生 WinHTTP WebSocket（2026-12-01 起，取代 Boost.Asio + Boost.Beast）。用户负责 Python 后端、C++ 通信模块与双端联调。
 
-本轮客户端实施选择为 C++17、CMake、WinHTTP 与随仓库分发的 nlohmann/json 单头文件，构建不联网、不安装任何第三方库。`src/client/` 下已落盘协议编解码、WinHTTP WebSocket 客户端、请求控制器、有界事件队列、调试 CLI、控制器/队列测试与 mock 后端联调脚本；已通过 Windows MSVC Debug 构建与 CTest 三组测试，并用本地 WebSocket 服务端验证握手、收发与关闭；Python 后端联调与正式客户端集成仍待完成。构建方法见 [src/client/README.md](src/client/README.md)，分步规划与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。
+本轮客户端实施选择为 C++17、CMake、WinHTTP 与随仓库分发的 nlohmann/json 单头文件，构建不联网、不安装任何第三方库。`src/client/` 下已落盘协议编解码、WinHTTP WebSocket 客户端、请求控制器、有界事件队列、调试 CLI、控制器/队列测试与 mock 后端联调脚本；已通过 Windows MSVC Debug 构建与 CTest 三组测试，并用本地 WebSocket 服务端验证握手、收发与关闭。构建方法见 [src/client/README.md](src/client/README.md)，分步规划与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。
+
+`src/pet` 已接入：Makefile 直接编译 `src/client` 的协议、网络与控制器源码（与 pet 同一条 clang 工具链，不链接 CMake 产物），双击桌宠后在气泡输入，回复以流式片段写入气泡。连接由客户端后台扫描 `127.0.0.1:8000-8010` 自动发现，判据是 WebSocket 握手成功；后端晚启动或重启后会重新扫描，并按原 `session_id` 续接内存历史。`mingw32-make check` 生成无窗口自检程序 `build/chat_check.exe`。后端进程启动、鉴权与正式端口发现仍待约定。
