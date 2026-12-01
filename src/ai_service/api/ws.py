@@ -8,7 +8,13 @@ from collections.abc import AsyncIterator
 from fastapi import WebSocket, WebSocketDisconnect
 
 from ..config import ServiceConfig
-from ..core.persona import Persona, build_messages
+from ..core.context import (
+    ContextBudget,
+    assemble_context,
+    estimate_messages_tokens,
+    minimal_input_tokens,
+)
+from ..core.persona import Persona
 from ..core.requests import (
     TERMINAL_STATUSES,
     Connection,
@@ -45,6 +51,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     llm: AsyncLLM = state.llm
     persona: Persona = state.persona
     config: ServiceConfig = state.config
+    budget: ContextBudget = state.context_budget
 
     origin = websocket.headers.get("origin")
     if (origin is not None) :
@@ -84,7 +91,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
             try:
                 if message.type is MessageType.USER_MESSAGE:
-                    await _handle_user_message(connection, message, sessions, registry, llm, persona, config)
+                    await _handle_user_message(
+                        connection, message, sessions, registry, llm, persona, config, budget
+                    )
                 else:
                     await _handle_cancel(connection, message, sessions, registry)
             except Exception:
@@ -117,6 +126,7 @@ async def _handle_user_message(
     llm: AsyncLLM,
     persona: Persona,
     config: ServiceConfig,
+    budget: ContextBudget,
 ) -> None:
     """接收 user_message：校验会话与请求 ID，创建生成任务。"""
     session = sessions.get(message.session_id)
@@ -126,6 +136,10 @@ async def _handle_user_message(
         return
     if session is not None and session.active_request_id is not None:
         await _send_error(connection, ErrorCode.SESSION_BUSY, message)
+        return
+    # 当前输入连最小上下文都放不下时拒绝；被拒绝的消息不创建、不更新会话
+    if not budget.fits(minimal_input_tokens(persona.system_prompt, message.text or "")):
+        await _send_error(connection, ErrorCode.INVALID_INPUT, message)
         return
     if session is None:
         try:
@@ -148,7 +162,7 @@ async def _handle_user_message(
     registry.register(handle)
     connection.owned_requests.add(handle.key)
     handle.task = asyncio.create_task(
-        _run_request(handle, connection, sessions, registry, session, llm, persona, config),
+        _run_request(handle, connection, sessions, registry, session, llm, persona, config, budget),
         name=f"request:{handle.key[0]}:{handle.key[1]}",
     )
     logger.info("request accepted session_id=%s request_id=%s", handle.key[0], handle.key[1])
@@ -217,16 +231,19 @@ async def _run_request(
     llm: AsyncLLM,
     persona: Persona,
     config: ServiceConfig,
+    budget: ContextBudget,
 ) -> None:
     """执行一次生成：组装上下文、流式产出并提交历史，处理各终态。"""
     handle.started = True
     state = handle.state
     started = time.monotonic()
     usage: dict[str, int] | None = None
+    prompt_tokens_estimated = 0
     try:
         if handle.cancel_requested:
             raise asyncio.CancelledError
-        messages = build_messages(persona, session, state.user_text)
+        messages = assemble_context(persona.system_prompt, session.messages, state.user_text, budget)
+        prompt_tokens_estimated = estimate_messages_tokens(messages)
         stream = llm.stream(messages)
         try:
             async with asyncio.timeout(config.timeout_seconds):
@@ -340,5 +357,6 @@ async def _run_request(
             error_code=state.error_code,
             duration_ms=int((time.monotonic() - started) * 1000),
             input_chars=len(state.user_text),
+            prompt_tokens_estimated=prompt_tokens_estimated,
             usage=usage,
         )

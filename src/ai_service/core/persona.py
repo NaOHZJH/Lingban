@@ -1,11 +1,9 @@
-"""固定人格资源加载与模型上下文组装。"""
+"""固定人格资源加载。上下文组装见 core/context.py。"""
 
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import ConfigurationError
-from ..llm.base import ChatMessage
-from .sessions import Session
 
 PERSONA_ID = "lingban"
 PERSONA_VERSION = "1"
@@ -29,10 +27,3 @@ def load_persona(resources_dir: Path) -> Persona:
     if not prompt:
         raise ConfigurationError(f"人格资源为空：{path}")
     return Persona(PERSONA_ID, PERSONA_VERSION, prompt)
-
-
-def build_messages(persona: Persona, session: Session, current_text: str) -> list[ChatMessage]:
-    messages = [ChatMessage(role="system", content=persona.system_prompt)]
-    messages.extend(ChatMessage(role=message.role, content=message.content) for message in session.messages)
-    messages.append(ChatMessage(role="user", content=current_text))
-    return messages

@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, WebSocket
 
 from .api.ws import websocket_endpoint
 from .config import load_config, prepare_directories
+from .core.context import ContextBudget
 from .core.persona import load_persona
 from .core.requests import RequestRegistry, drain_tasks
 from .core.sessions import SessionStore
@@ -39,6 +40,7 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
             app.state.persona = persona
             app.state.sessions = sessions
             app.state.requests = registry
+            app.state.context_budget = ContextBudget.from_config(config)
             app.state.llm = llm if llm is not None else OpenAICompatibleLLM(config)
             handlers = configure_logging(selected, config.log_level)
             app.state.log_handlers = handlers

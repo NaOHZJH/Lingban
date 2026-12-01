@@ -44,6 +44,7 @@ class OpenAICompatibleLLM:
 
     def __init__(self, config: ServiceConfig, *, client: AsyncOpenAI | None = None) -> None:
         self._model = config.model
+        self._max_output_tokens = config.max_output_tokens
         self._owns_client = client is None
         self._client = client or AsyncOpenAI(
             base_url=config.base_url,
@@ -66,6 +67,7 @@ class OpenAICompatibleLLM:
                 messages=payload,
                 stream=True,
                 stream_options={"include_usage": True},
+                max_tokens=self._max_output_tokens,
             )
             pending = ""  # 末尾暂扣文本，用于在流结束后识别并剥离情绪标记
             try:

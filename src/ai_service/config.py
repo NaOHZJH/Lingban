@@ -21,6 +21,8 @@ class ServiceConfig:
     api_key: str = field(repr=False)
     timeout_seconds: float = 60.0
     log_level: str = "INFO"
+    context_window: int = 32_768
+    max_output_tokens: int = 1_024
 
 
 def load_config(paths: ServicePaths) -> ServiceConfig:
@@ -42,7 +44,15 @@ def load_config(paths: ServicePaths) -> ServiceConfig:
     logging = raw.get("logging", {})
     if not isinstance(model, dict) or not isinstance(logging, dict):
         fail("model 和 logging 必须为表")
-    if set(model) - {"base_url", "model", "api_key", "api_key_env", "timeout_seconds"}:
+    if set(model) - {
+        "base_url",
+        "model",
+        "api_key",
+        "api_key_env",
+        "timeout_seconds",
+        "context_window",
+        "max_output_tokens",
+    }:
         fail("model 存在未知字段")
     if set(logging) - {"level"}:
         fail("logging 存在未知字段")
@@ -75,10 +85,29 @@ def load_config(paths: ServicePaths) -> ServiceConfig:
     timeout = model.get("timeout_seconds", 60.0)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
         fail("model.timeout_seconds 必须为有限正数")
+
+    def required_int(table, key, default, minimum):
+        value = table.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            fail(f"model.{key} 必须为不小于 {minimum} 的整数")
+        return value
+
+    context_window = required_int(model, "context_window", 32_768, 4_096)
+    max_output_tokens = required_int(model, "max_output_tokens", 1_024, 1)
+    if context_window - max_output_tokens < 1_536:
+        fail("model.context_window 比 model.max_output_tokens 至少大 1536，以保留输入预算")
     level = logging.get("level", "INFO")
     if not isinstance(level, str) or level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
         fail("logging.level 无效")
-    return ServiceConfig(base_url, name, key, float(timeout), level)
+    return ServiceConfig(
+        base_url,
+        name,
+        key,
+        float(timeout),
+        level,
+        context_window,
+        max_output_tokens,
+    )
 
 
 def prepare_directories(paths: ServicePaths) -> None:
