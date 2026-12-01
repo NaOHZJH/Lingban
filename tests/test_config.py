@@ -47,6 +47,35 @@ class ConfigTest(unittest.TestCase):
                     load_config(self.paths)
                 self.assertNotIn("secret-marker", str(caught.exception))
 
+    def test_context_budget_defaults(self):
+        config = load_config(self.paths)
+        self.assertEqual(config.context_window, 32_768)
+        self.assertEqual(config.max_output_tokens, 1_024)
+
+    def test_context_budget_custom(self):
+        self.paths.config.write_text(
+            VALID + "context_window=8192\nmax_output_tokens=512\n", encoding="utf-8"
+        )
+        config = load_config(self.paths)
+        self.assertEqual(config.context_window, 8192)
+        self.assertEqual(config.max_output_tokens, 512)
+
+    def test_context_budget_invalid(self):
+        cases = [
+            VALID + "context_window=2048\n",
+            VALID + "context_window=8192\nmax_output_tokens=7000\n",
+            VALID + "max_output_tokens=0\n",
+            VALID + "max_output_tokens=-1\n",
+            VALID + "max_output_tokens=1024.5\n",
+            VALID + "max_output_tokens=true\n",
+            VALID + 'context_window="8192"\n',
+        ]
+        for value in cases:
+            with self.subTest(value=value):
+                self.paths.config.write_text(value, encoding="utf-8")
+                with self.assertRaises(ConfigurationError):
+                    load_config(self.paths)
+
     def test_missing_file(self):
         self.paths.config.unlink()
         with self.assertRaises(ConfigurationError):

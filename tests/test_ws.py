@@ -324,6 +324,8 @@ class WebSocketTest(unittest.TestCase):
         self.assertIsNone(record["usage"])
         self.assertIsInstance(record["duration_ms"], int)
         self.assertEqual(record["input_chars"], len(secret_input))
+        self.assertIsInstance(record["prompt_tokens_estimated"], int)
+        self.assertGreater(record["prompt_tokens_estimated"], 0)
 
         raw = (Path(self.temp.name) / "logs" / "requests.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(secret_input, raw)
@@ -340,6 +342,51 @@ class WebSocketTest(unittest.TestCase):
         self.assertTrue(records)
         self.assertEqual(records[-1]["status"], "failed")
         self.assertEqual(records[-1]["error_code"], "MODEL_TIMEOUT")
+
+    def test_input_over_token_budget_rejected(self) -> None:
+        # 预算 = 4096 - 1024 - 512 = 2560 token；8000 个汉字约 12000 token
+        config = VALID + "context_window=4096\nmax_output_tokens=1024\n"
+        with self.client_for(MockLLM(delay=0), config) as (app, client):
+            with client.websocket_connect("/ws") as websocket:
+                websocket.send_json(user_frame("字" * 8000, session_id="sess_big", request_id="req_big"))
+                error = websocket.receive_json()
+                self.assertEqual(error["type"], "error")
+                self.assertEqual(error["payload"]["code"], "INVALID_INPUT")
+                self.assertEqual(error["payload"]["scope"], "message")
+                self.assertIsNone(app.state.sessions.get("sess_big"))
+
+    def test_history_trimmed_to_token_budget(self) -> None:
+        config = VALID + "context_window=4096\nmax_output_tokens=1024\n"
+        llm = RecordingLLM()
+        with self.client_for(llm, config) as (app, client):
+            store = app.state.sessions
+            session = store.create("sess_hist")
+            for index in range(10):
+                request_id = f"req_{index}"
+                store.accept_request(session, request_id)
+                store.commit_turn(
+                    session,
+                    request_id,
+                    f"U{index}-" + "字" * 295,
+                    "A" + "字" * 295,
+                    "neutral",
+                )
+
+            with client.websocket_connect("/ws") as websocket:
+                websocket.send_json(user_frame("继续", session_id="sess_hist", request_id="req_new"))
+                frames = self.receive_terminal(websocket)
+            self.assertEqual(frames[-1]["payload"]["status"], "completed")
+
+            call = llm.calls[-1]
+            self.assertEqual(call[0].role, "system")
+            self.assertEqual(call[-1].content, "继续")
+            joined = "".join(message.content for message in call)
+            self.assertIn("U9-", joined)
+            self.assertNotIn("U0-", joined)
+            self.assertLess(len(call), 1 + 20 + 1)
+            kept = call[1:-1]
+            self.assertEqual(len(kept) % 2, 0)
+            self.assertEqual([m.role for m in kept], ["user", "assistant"] * (len(kept) // 2))
 
 
 if __name__ == "__main__":

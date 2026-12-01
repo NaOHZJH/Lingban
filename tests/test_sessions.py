@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ai_service.config import ConfigurationError
-from ai_service.core.persona import build_messages, load_persona
+from ai_service.core.persona import load_persona
 from ai_service.core.sessions import SessionCapacityError, SessionStore
 
 
@@ -124,23 +124,12 @@ class SessionStoreTest(unittest.TestCase):
 
 
 class PersonaTest(unittest.TestCase):
-    def test_load_and_build_messages(self) -> None:
+    def test_load_persona(self) -> None:
         resources = Path(__file__).resolve().parents[1] / "src" / "ai_service" / "resources"
         persona = load_persona(resources)
         self.assertEqual(persona.persona_id, "lingban")
         self.assertEqual(persona.version, "1")
         self.assertIn("灵伴", persona.system_prompt)
-
-        clock = Clock()
-        store = make_store(clock)
-        session = store.create("sess_1")
-        store.accept_request(session, "req_1")
-        store.commit_turn(session, "req_1", "你好", "你好呀", "happy")
-
-        messages = build_messages(persona, session, "继续")
-        self.assertEqual([message.role for message in messages], ["system", "user", "assistant", "user"])
-        self.assertEqual(messages[0].content, persona.system_prompt)
-        self.assertEqual(messages[-1].content, "继续")
 
     def test_missing_persona(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

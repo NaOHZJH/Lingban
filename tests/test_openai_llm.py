@@ -15,8 +15,10 @@ from ai_service.protocol.models import Emotion
 BASE_URL = "https://test.invalid/v1"
 
 
-def make_config() -> ServiceConfig:
-    return ServiceConfig(base_url=BASE_URL, model="test-model", api_key="secret")
+def make_config(**overrides) -> ServiceConfig:
+    values = dict(base_url=BASE_URL, model="test-model", api_key="secret")
+    values.update(overrides)
+    return ServiceConfig(**values)
 
 
 def _delta(i: int, content: str) -> str:
@@ -96,6 +98,22 @@ class OpenAICompatibleLLMTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured[0]["model"], "test-model")
         self.assertEqual(captured[0]["messages"], [{"role": "user", "content": "你好"}])
         self.assertTrue(captured[0]["stream"])
+        self.assertEqual(captured[0]["max_tokens"], 1024)
+
+    async def test_forwards_custom_max_output_tokens(self) -> None:
+        captured: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(json.loads(request.read()))
+            return httpx.Response(
+                200,
+                content=sse("ok"),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        llm = OpenAICompatibleLLM(make_config(max_output_tokens=321), client=self._client(handler))
+        _ = [chunk async for chunk in llm.stream([ChatMessage("user", "hi")])]
+        self.assertEqual(captured[0]["max_tokens"], 321)
 
     async def test_skips_empty_choices_and_empty_delta(self) -> None:
         body = (

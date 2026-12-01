@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 
 from ai_service.api.ws import _handle_cancel, _handle_user_message, _run_request
+from ai_service.core.context import ContextBudget
 from ai_service.core.persona import Persona
 from ai_service.core.requests import (
     Connection,
@@ -49,7 +50,8 @@ class PreStartCancelTest(unittest.IsolatedAsyncioTestCase):
 
         message = ClientMessage(MessageType.USER_MESSAGE, "sess_1", "req_1", "你好")
         await _handle_user_message(
-            connection, message, sessions, registry, object(), Persona("p", "1", "system"), config
+            connection, message, sessions, registry, object(), Persona("p", "1", "system"), config,
+            ContextBudget(10_000),
         )
         handle = registry.get("sess_1", "req_1")
         self.assertIsNotNone(handle)
@@ -204,6 +206,7 @@ class StreamCloseTest(unittest.IsolatedAsyncioTestCase):
             llm,
             Persona("p", "1", "system"),
             SimpleNamespace(timeout_seconds=5),
+            ContextBudget(10_000),
         )
 
         self.assertTrue(llm.closed)
