@@ -1,0 +1,219 @@
+# C++ 客户端通信工程
+
+本轮范围为独立 C++ 通信库与开发调试 CLI：协议编解码、异步 WebSocket、请求控制、事件队列、自动化测试及与 Python 后端联调。源码已落盘，已完成 Windows MSVC Debug 构建、CTest 与 mock 后端联调。实施方案与边界见 [C++ 客户端通信实施方案](../docs/cpp-client-communication.md)。
+
+## 技术基线
+
+| 项目 | 选择 |
+| --- | --- |
+| 语言标准 | C++17 |
+| 构建系统 | CMake ≥ 3.20 |
+| 依赖 | Boost 1.86.0：Boost.Asio、Boost.Beast、Boost.JSON；系统线程库 |
+| 依赖获取 | 优先本地 Boost；未找到时由 CMake FetchContent 下载固定版本 1.86.0 |
+| 测试 | CTest + 无第三方测试框架的断言程序；Python mock 后端联调脚本 |
+
+固定 Boost 1.86.0 与 FetchContent 是本轮客户端实施选择，不改变《AI 服务端技术约束》中已确认的选型记录。构建不会全局安装 Boost，依赖产物位于构建目录或用户指定的本地路径。
+
+## 目录结构
+
+```text
+client/
+  CMakeLists.txt
+  README.md
+  include/desktop_pet/client/
+    protocol.hpp            # 协议类型、编解码接口
+    event_queue.hpp         # 有界、线程安全、终态优先的事件队列
+    backend_client.hpp      # 异步 WebSocket 客户端
+    controller.hpp          # 会话、请求、取消与片段排序
+  src/
+    protocol.cpp
+    backend_client.cpp
+    controller.cpp
+  tests/
+    CMakeLists.txt
+    protocol_tests.cpp
+    controller_tests.cpp
+    event_queue_tests.cpp
+    run_integration.py      # 使用仓库 mock 后端的联调脚本
+  tools/
+    README.md
+    ws_cli.cpp              # 仅开发联调，不安装
+```
+
+## 构建
+
+以下命令在仓库根目录执行，`client/build` 为构建目录（已加入 `.gitignore`）。要求本机已有 CMake 3.20 以上和可用的 C++17 编译器（MSVC、GCC 或 Clang）。
+
+首次配置默认使用 FetchContent 下载 Boost 1.86.0，需要网络；构建目录中会缓存依赖。
+
+```powershell
+cmake -S client -B client/build
+cmake --build client/build --config Debug
+ctest --test-dir client/build -C Debug --output-on-failure
+```
+
+也可以从仓库根目录构建（顶层 `CMakeLists.txt` 为可选入口）：
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+### 使用本地 Boost
+
+避免下载或使用机器上已有的 Boost 1.86：
+
+```powershell
+# Boost 安装前缀，需包含 BoostConfig.cmake（例如 b2 install --prefix=... 的产物）
+cmake -S client -B client/build -DDESKTOP_PET_BOOST_ROOT=C:/local/boost-1.86.0
+
+# 或 Boost 源码根目录（含顶层 CMakeLists.txt）
+cmake -S client -B client/build -DDESKTOP_PET_BOOST_ROOT=C:/src/boost_1_86_0
+```
+
+`DESKTOP_PET_BOOST_ROOT` 为空时，CMake 先尝试 `find_package(Boost 1.86 CONFIG COMPONENTS json asio beast)`；仍找不到且 `DESKTOP_PET_FETCH_BOOST=ON` 时下载。完全离线时可预先准备源码并指定 `FETCHCONTENT_SOURCE_DIR_BOOST`，或关闭下载并确保本地 Boost 可用：
+
+```powershell
+cmake -S client -B client/build -DDESKTOP_PET_FETCH_BOOST=OFF -DDESKTOP_PET_BOOST_ROOT=C:/local/boost-1.86.0
+```
+
+## 模块
+
+### 协议层
+
+`protocol.hpp` 对齐后端 `src/ai_service/protocol/models.py` 的 v0.1 语义：
+
+- 客户端编码 `user_message`、`cancel`；服务端帧解码 `text_delta`、`emotion`、`done`、`error`。
+- `session_id` / `request_id`：1–64 字符，仅 `[A-Za-z0-9_-]`。
+- `user_message.text`：按 Unicode 码点计数；先按 Python `str.strip()` 等价规则去除首尾空白，再要求 1–8000 字符。
+- 输入文本必须是合法 UTF-8；拒绝过长编码、代理区与超出 U+10FFFF 的序列。
+- 序列化后的完整文本帧不得超过 64 KiB；解码入口同样拒绝超限原始帧。
+- 错误帧允许 `session_id` / `request_id` 为 `null`，保留 `scope`、`retryable` 与错误码。
+- `emotion` 缺失、非字符串或未知值回退为 `neutral`。
+- 协议版本只接受精确的 `"0.1"`。
+
+### BackendClient
+
+- 独立网络线程运行一个 `asio::io_context`；连接、解析、握手、读写和定时器只在该线程访问。
+- `Send()` / `Close()` 线程安全：通过 `asio::post` 投递到网络线程。
+- 连接、握手、关闭分别有超时；关闭超时从 `Close()`/`RequestClose()` 开始计时，关闭采用异步关闭握手，超时后强制关闭并产生事件。
+- 关闭时不取消未完成的读操作：等待进行中的写完成后发起 `async_close`，避免先把 socket 取消掉导致无法完成关闭握手。
+- 单个异步读循环；Beast `read_message_max` 限制 64 KiB；非文本帧按协议错误关闭。
+- 串行写队列；每条发送缓冲区由完成回调持有，直到写操作完成。
+- `Send()` 积压（含已 post 未执行、排队和在途）按数量和字节数有界；超限产生 `send queue overflow` 断线事件，不静默丢帧。
+- 内部用代际编号过滤过期回调；不自动重连、不自动重发、不重放。
+- 析构时停止新命令、尝试有界关闭、等待网络线程退出后释放资源；网络线程抛异常时也会投递断线事件。
+
+### EventQueue
+
+- 有界、线程安全，`TryPop` 供 GLFW 主线程每帧消费，`WaitPop` 供 CLI/测试等待。
+- `critical` 事件（连接、完成、错误、断开）不会被普通文本片段挤出队列。
+- 溢出不会静默：所有淘汰/拒绝计入 `dropped()`。BackendClient 检测到原始帧队列溢出时会主动断开，让等待方收到终态，而不是静默丢失 `done`/`error`。
+
+### ConversationController
+
+- 主线程状态机；不直接碰 Beast stream。
+- 连续对话沿用 `session_id`，每次新请求生成新的随机 `request_id`。
+- 单会话单在途请求；终态前拒绝新请求。
+- 点击取消后立即过滤该请求后续 `text_delta` 与 `emotion`，但仍接受 `done(completed|cancelled)` 与服务端终态竞态。
+- 按 `seq` 顺序交付；重复片段忽略，乱序片段进入有限缓存，缺口补齐后按序释放。
+- 乱序缓存溢出，或 `done` 到达时仍有缺口：本地错误、关闭连接并结束等待，不跳过缺失片段后谎报成功。
+- 严格区分 `scope=message` 与 `scope=request`：请求级错误结束目标请求且不补发缓存片段；消息级错误不影响其他请求；同 ID 的 `DUPLICATE_REQUEST` 不结束原请求。
+- 取消被消息级 `REQUEST_NOT_FOUND` 拒绝时，取消的是 cancel 而非原 `user_message`，原请求继续等待自己的终态，点击停止后仍过滤后续片段。
+- 控制器事件队列溢出不会静默丢文本或终态：清空积压、投递一个可消费的断线故障事件并结束等待，此后不会再报 `done` 成功。
+- 断线结束当前等待；只有重新建立连接且处于空闲态才允许新请求。
+- 本版不支持重启连接或多代连接。断线后必须由宿主显式重建 `BackendClient` 与 `ConversationController`，没有自动重放或自动恢复；同一实例的 `Start()` 只生效一次。
+
+## 调试 CLI
+
+构建产物 `desktop_pet_ws_cli` 只用于开发联调，没有 `install()` 规则，不进入正式安装包，也不承担后端进程管理。
+
+```powershell
+desktop_pet_ws_cli --host 127.0.0.1 --port 8000 --text "今天工作有点累" --session sess_demo
+desktop_pet_ws_cli --host 127.0.0.1 --port 8000 --text "你好" --cancel-after-ms 100
+```
+
+参数：
+
+- `--host`：默认 `127.0.0.1`。
+- `--port`：必填，1–65535。
+- `--text`：必填；本地校验失败时打印错误事件并以非零退出。
+- `--session`：可选；省略时生成匿名会话 ID。
+- `--cancel-after-ms`：发送成功后延迟指定毫秒取消。
+- `--timeout-ms`：整体等待上限，默认 15000；超时退出码 3。
+
+退出码：`0` 收到 `done`；`2` 参数错误；`3` 超时；`4` 错误终态/本地校验失败；`5` 断线。CLI 只打印协议事件，不读取或打印模型密钥。
+
+### 与 mock 后端联调
+
+先启动仓库内的开发后端（`--mock` 不访问真实模型）：
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m ai_service --port 8000 --mock --config <临时配置.toml> --data-dir <临时目录>
+```
+
+联调脚本会自动创建临时目录和占位配置、启动 mock 后端，并运行三种场景：
+
+```powershell
+.\.venv\Scripts\python.exe client\tests\run_integration.py --cli client/build/Debug/desktop_pet_ws_cli.exe
+```
+
+脚本不读取真实密钥。覆盖正常流式回复、生成中取消、连接拒绝。忙碌、重复请求、乱序片段等由 `controller_tests` 覆盖。
+
+## GLFW 宿主接入示例
+
+通信库不链接 GLFW，也不创建窗口。没有现成 GLFW 宿主时，只在主循环固定位置消费事件：
+
+```cpp
+desktop_pet::client::BackendOptions options;
+options.host = "127.0.0.1";
+options.port = "8000";
+
+desktop_pet::client::BackendClient backend(options);
+desktop_pet::client::ControllerTransport transport;
+transport.send = [&backend](std::string frame) { backend.Send(std::move(frame)); };
+transport.close = [&backend] { backend.Close(); };
+
+desktop_pet::client::ConversationController controller(std::move(transport));
+backend.Start();
+
+// GLFW 主线程每帧调用；不要阻塞，不要从网络回调操作窗口。
+desktop_pet::client::BackendEvent backend_event;
+while (backend.events().TryPop(backend_event)) {
+  controller.HandleBackendEvent(backend_event);
+}
+
+desktop_pet::client::ControllerEvent event;
+while (controller.TryPopEvent(event)) {
+  switch (event.type) {
+    case desktop_pet::client::ControllerEvent::Type::kTextDelta:
+      // 追加气泡文本
+      break;
+    case desktop_pet::client::ControllerEvent::Type::kEmotion:
+      // 切换情绪动画
+      break;
+    case desktop_pet::client::ControllerEvent::Type::kDone:
+    case desktop_pet::client::ControllerEvent::Type::kDisconnected:
+      // 这些终态一定结束了在途请求，恢复输入。
+      break;
+    case desktop_pet::client::ControllerEvent::Type::kError:
+      // 消息级错误可能只拒绝了别的消息；只有确实没有在途请求时才恢复输入。
+      if (!controller.has_active_request()) {
+        // 恢复输入
+      }
+      break;
+    case desktop_pet::client::ControllerEvent::Type::kConnected:
+      break;
+  }
+}
+```
+
+断线后本版不能重启同一实例。需要继续通信时，由宿主销毁并重建 `BackendClient` 与 `ConversationController`，不会自动重放旧请求。正式后端进程启动、就绪检测、退出协调、鉴权、端口发现和打包仍不在本轮范围，参数与 API 待确认。
+
+## 当前状态
+
+- 已落盘：CMake 工程、协议编解码、BackendClient、ConversationController、EventQueue、调试 CLI、控制器/队列测试与联调脚本。
+- 已验证：Windows MSVC 19.44 / CMake 3.31 / Boost 1.86 Debug 构建；CTest 3 组；mock 集成 3 项；后端回归 80 项。
+- 未实现且不在本轮范围：正式后端进程管理、鉴权、端口发现、GLFW 窗口/渲染、打包与安装。
