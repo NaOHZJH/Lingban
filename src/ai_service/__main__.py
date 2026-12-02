@@ -39,13 +39,19 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
     llm = MockLLM() if args.mock else None
-    uvicorn.run(
-        create_app(paths, llm=llm),
-        host=HOST,
-        port=args.port,
-        log_level="info",
-        ws_max_size=MAX_WS_FRAME_BYTES,
+    app = create_app(paths, llm=llm)
+    # 显式持有 Server，供 /shutdown 端点置位 should_exit 触发优雅关闭。
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=HOST,
+            port=args.port,
+            log_level="info",
+            ws_max_size=MAX_WS_FRAME_BYTES,
+        )
     )
+    app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
+    server.run()
     return 0
 
 
