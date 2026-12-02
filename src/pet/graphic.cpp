@@ -62,9 +62,10 @@ namespace
         layered = LayeredSurface{};
     }
 
-    void createLayeredSurface(HWND window, int width, int height)
+    bool createLayeredSurface(HWND window, int width, int height)
     {
         destroyLayeredSurface();
+        if (width <= 0 || height <= 0) return false;
         BITMAPINFO info{};
         info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         info.bmiHeader.biWidth = width;
@@ -74,10 +75,14 @@ namespace
         info.bmiHeader.biCompression = BI_RGB;
         layered.window = window;
         layered.dc = CreateCompatibleDC(nullptr);
+        if (!layered.dc) return false;
         layered.bitmap = CreateDIBSection(layered.dc, &info, DIB_RGB_COLORS, (void **)&layered.bits, nullptr, 0);
+        if (!layered.bitmap || !layered.bits) { destroyLayeredSurface(); return false; }
         layered.oldBitmap = SelectObject(layered.dc, layered.bitmap);
+        if (!layered.oldBitmap || layered.oldBitmap == HGDI_ERROR) { destroyLayeredSurface(); return false; }
         layered.width = width;
         layered.height = height;
+        return true;
     }
 } // namespace
 
@@ -138,7 +143,12 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     // 这里只需把回读的预乘 BGRA 交给 DWM
     int frameWidth = 0, frameHeight = 0;
     glfwGetFramebufferSize(window, &frameWidth, &frameHeight);
-    createLayeredSurface(hwnd, frameWidth, frameHeight);
+    if (!createLayeredSurface(hwnd, frameWidth, frameHeight))
+    {
+        logger.error("Graphic", "Failed to create layered surface");
+        status = false;
+        return;
+    }
     logger.info("Graphic", "Layered present " + std::to_string(frameWidth) + "x" + std::to_string(frameHeight));
 
     unsigned int vert = compile(logger, GL_VERTEX_SHADER, VERT_SRC);
@@ -213,7 +223,11 @@ void Graphic::swapBuffers()
     int width = 0, height = 0;
     glfwGetFramebufferSize(window, &width, &height);
     if (width != layered.width || height != layered.height) // DPI 或尺寸变化: 重建 DIB
-        createLayeredSurface(layered.window, width, height);
+    {
+        if (!createLayeredSurface(glfwGetWin32Window(window), width, height))
+            return;
+    }
+    if (!layered.bits) return;
 
     glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, layered.bits); // 预乘 BGRA
 
