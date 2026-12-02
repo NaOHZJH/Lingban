@@ -1,0 +1,125 @@
+#include "include/config.hpp"
+#include "include/interpolation.hpp"
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace
+{
+const char* FILE_NAME   = "animation.conf";
+const double minFrameMs = 10.0;   // 手改失误护栏: 小于 10ms 看不出动作
+const double maxFrameMs = 2000.0; // 大于 2s 像卡死
+
+// 没有配置时的默认节奏, 与引入配置前的行为逐帧一致: idle 3s 一循环, 其余
+// 100ms/帧
+double defaultFrameMs(const std::string& action, std::size_t keys)
+{
+    return action == "idle" && keys > 0 ? 3000.0 / (double)keys : 100.0;
+}
+
+// 首次运行补一份可直接改的默认配置
+void writeDefault(Log& logger, const std::filesystem::path& path,
+                  const std::vector<Config::Action>& actions,
+                  const std::map<std::string, double>& durations)
+{
+    std::ofstream file(path);
+    if (file.is_open() == false)
+    {
+        logger.warning("Config", "Failed to create " + path.string());
+        return;
+    }
+    file << "# Lingban Pet 生成的默认配置: 每行「动作名 每帧毫秒」, "
+            "未列出的动作走默认\n";
+    file << "# 默认: idle = 3000ms / 帧数, 其余 100ms/帧\n";
+    file << "@steps 3    # 每段关键帧之间插 3 张中间画(0 关闭)\n";
+    file << "@bake 0     # 0=播放时混合相邻帧(零显存) 1=启动时烘焙成纹理(显存 "
+            "x (steps+1))\n";
+    for (const auto& action : actions)
+    {
+        auto it = durations.find(action.name);
+        if (it != durations.end())
+            file << action.name << " " << (long)std::lround(it->second) << "\n";
+    }
+    logger.info("Config", "Generated default " + path.string());
+}
+
+void read(Log& logger, const std::filesystem::path& path, int& steps,
+          bool& bake, std::map<std::string, double>& durations)
+{
+    std::ifstream file(path);
+    if (file.is_open() == false)
+        return;
+
+    std::string line;
+    int lineNo = 0;
+    while (std::getline(file, line))
+    {
+        ++lineNo;
+        const std::string raw = line;
+        const auto hash       = line.find('#'); // 行尾注释
+        if (hash != std::string::npos)
+            line.erase(hash);
+
+        std::istringstream stream(line);
+        std::string key;
+        stream >> key;
+        if (stream.fail())
+            continue;
+
+        double value = 0;
+        stream >> value;
+        if (stream.fail())
+        {
+            logger.warning("Config", path.filename().string() + ":" +
+                                         std::to_string(lineNo) +
+                                         " ignored: " + raw);
+            continue;
+        }
+
+        if (key == "@steps")
+        {
+            steps = interpolation::clampSteps((int)std::lround(value));
+        }
+        else if (key == "@bake")
+        {
+            bake = std::lround(value) != 0;
+        }
+        else if (value < minFrameMs || value > maxFrameMs)
+        {
+            logger.warning("Config", path.filename().string() + ":" +
+                                         std::to_string(lineNo) +
+                                         " ignored: " + raw);
+        }
+        else
+        {
+            durations[key] = std::lround(value);
+        }
+    }
+    logger.info("Config", path.string() + " steps=" + std::to_string(steps) +
+                              " bake=" + std::to_string((int)bake));
+}
+} // namespace
+
+Config::Config(Log& logger, const std::string& directory,
+               const std::vector<Action>& actions)
+    : steps(interpolation::defaultSteps)
+{
+    for (const auto& action : actions) // 先算默认, 配置文件只需覆盖想改的动作
+        durations[action.name] = defaultFrameMs(action.name, action.keys);
+
+    const std::filesystem::path path =
+        std::filesystem::path(directory) / FILE_NAME;
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) == false)
+        writeDefault(logger, path, actions, durations);
+
+    read(logger, path, steps, bake,
+         durations); // 读回刚生成的文件, 默认值只保留一份来源
+}
+
+double Config::frameMs(const std::string& action) const
+{
+    auto it = durations.find(action);
+    return it == durations.end() ? 100.0 : it->second;
+}

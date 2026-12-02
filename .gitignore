@@ -33,6 +33,32 @@ coverage.xml
 htmlcov/
 /test-results/
 
+# C++ / CMake build, dependency and IDE output
+build/
+cmake-build-*/
+out/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+_deps/
+compile_commands.json
+*.ninja
+.ninja_*
+*.vcxproj
+*.vcxproj.*
+*.sln
+*.suo
+*.user
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+*.ilk
+
 # Local environment and credentials; keep shareable templates
 .env
 .env.*

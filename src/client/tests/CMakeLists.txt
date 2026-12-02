@@ -1,0 +1,11 @@
+add_executable(protocol_tests protocol_tests.cpp)
+target_link_libraries(protocol_tests PRIVATE desktop_pet::client_protocol)
+add_test(NAME protocol_tests COMMAND protocol_tests)
+
+add_executable(controller_tests controller_tests.cpp)
+target_link_libraries(controller_tests PRIVATE desktop_pet::client_network)
+add_test(NAME controller_tests COMMAND controller_tests)
+
+add_executable(event_queue_tests event_queue_tests.cpp)
+target_link_libraries(event_queue_tests PRIVATE desktop_pet::client_network)
+add_test(NAME event_queue_tests COMMAND event_queue_tests)

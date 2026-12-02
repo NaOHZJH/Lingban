@@ -191,4 +191,16 @@ AGENTS.md                  # 项目执行约定
 
 ## C++ 客户端对接
 
-客户端采用 C++ + GLFW，网络通信使用 Boost.Asio + Boost.Beast。用户负责 Python 后端、C++ 通信模块与双端联调。实施建议与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。
+客户端采用 C++ + GLFW，网络通信使用 Windows 原生 WinHTTP WebSocket（2026-12-01 起，取代 Boost.Asio + Boost.Beast）。用户负责 Python 后端、C++ 通信模块与双端联调。
+
+本轮客户端实施选择为 C++17、CMake、WinHTTP 与随仓库分发的 nlohmann/json 单头文件，构建不联网、不安装任何第三方库。`src/client/` 下已落盘协议编解码、WinHTTP WebSocket 客户端、请求控制器、有界事件队列、调试 CLI、控制器/队列测试与 mock 后端联调脚本；已通过 Windows MSVC Debug 与 clang + Ninja Debug 构建及 CTest 三组测试，并用本地 WebSocket 服务端验证握手、收发与关闭。构建方法见 [src/client/README.md](src/client/README.md)，分步规划与待确认的进程集成事项见 [C++ 客户端通信实施方案](docs/cpp-client-communication.md)。
+
+`src/pet` 已接入（2026-12-02）：顶层 CMake 工程同时构建客户端通信库与桌宠宿主；pet 链接 `desktop_pet::client_network`，不再单独编译通信源码。构建系统为 CMake + Ninja，编译器按 **Clang > MSVC(cl) > MinGW GCC** 自动选择（显式 `-DCMAKE_C_COMPILER/-DCMAKE_CXX_COMPILER` 或 `CC`/`CXX` 环境变量优先）。双击桌宠后在气泡输入，回复以流式片段写入气泡；连接由客户端后台扫描 `127.0.0.1:8000-8010` 自动发现（判据是 WebSocket 握手成功），后端晚启动或重启后会重新扫描，并按原 `session_id` 续接内存历史。
+
+```powershell
+cmake --preset default        # Debug；另有 release / clang / msvc / gcc，见 CMakePresets.json
+cmake --build --preset default
+ctest --preset default
+```
+
+产物为 `build/pet.exe` 与 `build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）。素材在 `build/assets/`，需从该目录启动。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。后端进程启动、鉴权与正式端口发现仍待约定。

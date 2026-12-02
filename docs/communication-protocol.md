@@ -4,7 +4,7 @@
 
 ## 消息格式
 
-Python AI 服务与 C++ 客户端通过 WebSocket 交换 JSON（客户端使用已确认的 Boost.Asio + Boost.Beast，窗口框架为 GLFW），每个文本帧承载一个消息。开发用模拟客户端采用同一协议。
+Python AI 服务与 C++ 客户端通过 WebSocket 交换 JSON（客户端使用 Windows 原生 WinHTTP WebSocket，窗口框架为 GLFW），每个文本帧承载一个消息。开发用模拟客户端采用同一协议。
 
 ```json
 {
@@ -121,4 +121,4 @@ Python AI 服务与 C++ 客户端通过 WebSocket 交换 JSON（客户端使用�
 
 ## 客户端实现对接
 
-C++ 客户端采用 GLFW，网络通信使用 Boost.Asio + Boost.Beast。选型变更不改变本文已确认的 v0.1 消息语义。模块划分、实施步骤与联调清单见 [C++ 客户端通信实施方案](cpp-client-communication.md)。
+C++ 客户端采用 GLFW，网络通信使用 Windows 原生 WinHTTP WebSocket（2026-12-01 起取代 Boost.Asio + Boost.Beast）。选型变更不改变本文已确认的 v0.1 消息语义。模块划分、实施步骤与联调清单见 [C++ 客户端通信实施方案](cpp-client-communication.md)。
