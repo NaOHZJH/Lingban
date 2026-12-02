@@ -1,15 +1,7 @@
 #include "include/anime.hpp"
+#include "include/config.hpp"
 #include <algorithm>
 #include <filesystem>
-
-namespace
-{
-    // 待机是慢呼吸/摆动的循环, 100ms/帧看着像抽搐(fish 借 rest 的帧当 idle 时尤其明显)
-    int frameDuration(const std::string &action)
-    {
-        return action == "idle" ? 250 : 100;
-    }
-}
 
 Anime::Anime(Graphic &graphic, Log &logger, const std::string &directory)
 {
@@ -66,6 +58,20 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::string &directory)
         }
     }
 
+    std::vector<Config::Action> actions;
+    for (const auto& [name, frames] : clips)
+        actions.push_back({name, frames.size()});
+    Config config(logger, directory, actions);
+    steps = config.getBake() ? 0 : config.getSteps();
+    for (auto& [name, frames] : clips)
+    {
+        durations[name] = config.frameMs(name);
+        if (config.getBake() && frames.size() > 1)
+        {
+            durations[name] /= config.getSteps() + 1;
+            frames = interpolation::bake(graphic, frames, config.getSteps());
+        }
+    }
     std::string summary;
     for (const auto &clip : clips)
         summary += " " + clip.first + "=" + std::to_string(clip.second.size());
@@ -81,7 +87,7 @@ void Anime::play(const std::string &action)
     if (current == &it->second)
         return;
     current = &it->second;
-    frameMs = frameDuration(action);
+    frameMs = durations.at(action);
     clipStart = std::chrono::steady_clock::now();
 }
 
@@ -90,6 +96,7 @@ unsigned int Anime::update()
     if (current == nullptr)
         return 0;
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - clipStart);
-    return (*current)[(size_t)(elapsed.count() / frameMs) % current->size()];
+    sample = interpolation::sample(*current, frameMs, static_cast<double>(elapsed.count()), steps);
+    return sample.a;
 }
 

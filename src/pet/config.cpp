@@ -1,6 +1,7 @@
 #include "include/config.hpp"
 #include "include/interpolation.hpp"
 #include <cmath>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -69,7 +70,7 @@ void read(Log& logger, const std::filesystem::path& path, int& steps,
 
         double value = 0;
         stream >> value;
-        if (stream.fail())
+        if (stream.fail() || !std::isfinite(value))
         {
             logger.warning("Config", path.filename().string() + ":" +
                                          std::to_string(lineNo) +
@@ -79,11 +80,11 @@ void read(Log& logger, const std::filesystem::path& path, int& steps,
 
         if (key == "@steps")
         {
-            steps = interpolation::clampSteps((int)std::lround(value));
+            steps = interpolation::clampSteps(static_cast<int>(std::lround(std::clamp(value, 0.0, static_cast<double>(interpolation::maxSteps)))));
         }
         else if (key == "@bake")
         {
-            bake = std::lround(value) != 0;
+            bake = value >= 0.5 || value <= -0.5;
         }
         else if (value < minFrameMs || value > maxFrameMs)
         {

@@ -53,3 +53,9 @@ add_executable(desktop_pet_chat_check tools/chat_check.cpp)
 target_link_libraries(desktop_pet_chat_check PRIVATE desktop_pet_pet_core)
 set_target_properties(desktop_pet_chat_check PROPERTIES OUTPUT_NAME chat_check
                      RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
+
+if(DESKTOP_PET_BUILD_TESTS)
+  add_executable(animation_tests tests/animation_tests.cpp)
+  target_link_libraries(animation_tests PRIVATE desktop_pet_pet_core)
+  add_test(NAME animation_tests COMMAND animation_tests)
+endif()

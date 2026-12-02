@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphic.hpp"
+#include "interpolation.hpp"
 #include <chrono>
 #include <map>
 #include <string>
@@ -12,7 +13,10 @@ class Anime
 private:
     std::map<std::string, std::vector<unsigned int>> clips;
     const std::vector<unsigned int> *current = nullptr;
-    int frameMs = 100; // 当前动作每帧时长, 见 anime.cpp 的 frameDuration
+    std::map<std::string, double> durations;
+    int steps = 0;
+    interpolation::Sample sample{};
+    double frameMs = 100; // 当前动作每帧时长, 见 anime.cpp 的 frameDuration
     std::chrono::steady_clock::time_point clipStart;
     bool status = false;
 
@@ -20,5 +24,7 @@ public:
     Anime(Graphic &graphic, Log &logger, const std::string &directory);
     void play(const std::string &action); // 切换动作, 同一动作不重播
     unsigned int update();                // 按时间取当前帧贴图, 没有动作时返回 0
+    unsigned int nextTexture() const { return sample.b; }
+    float mixFactor() const { return sample.mix; }
     bool getStatus() { return status; }
 };

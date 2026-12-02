@@ -131,6 +131,8 @@ int main(int args, char *argv[])
     double lastX = 0, lastY = 0;
     unsigned int shownFrame = 0;
     bool shownFlip = false;
+    unsigned int shownNext = 0;
+    float shownMix = -1.0f;
     bool downBefore = false;
     double pressX = 0, pressY = 0;
     auto pressStart = std::chrono::steady_clock::time_point{};
@@ -231,12 +233,14 @@ int main(int args, char *argv[])
         anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图
         const unsigned int frame = anime.update();
-        if (frame != shownFrame || flip != shownFlip) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
+        if (frame != shownFrame || flip != shownFlip || anime.nextTexture() != shownNext || anime.mixFactor() != shownMix) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
         {
             shownFrame = frame;
+            shownNext = anime.nextTexture();
+            shownMix = anime.mixFactor();
             shownFlip = flip;
             graphic.clear();
-            graphic.draw(frame, 0, 0.0f, flip);
+            graphic.draw(frame, shownNext, shownMix, flip);
             graphic.swapBuffers();
         }
         graphic.pollEvents();
