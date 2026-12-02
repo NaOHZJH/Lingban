@@ -19,7 +19,7 @@ ENV/
 .nox/
 
 # Packaging and build output
-/build/
+build/
 /dist/
 *.egg-info/
 *.egg
@@ -104,3 +104,6 @@ Desktop.ini
 # Dependency manifests and lockfiles are intentionally tracked.
 # Put private configuration in .env, *.local.* or config.local/.
 # Keep shared defaults and example configuration free of secrets.
+
+# Legacy root client workspace
+/client/
