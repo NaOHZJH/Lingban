@@ -144,11 +144,12 @@ namespace
 
     void send()
     {
-        wchar_t buffer[1024] = {};
-        GetWindowTextW(inputEdit, buffer, 1024);
-        if (buffer[0] == 0 || sendHandler == nullptr)
+        const int length = GetWindowTextLengthW(inputEdit);
+        if (length <= 0 || sendHandler == nullptr)
             return;
-        const std::wstring text(buffer);
+        std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+        const int copied = GetWindowTextW(inputEdit, text.data(), length + 1);
+        text.resize(static_cast<std::size_t>(copied));
         const SendResult result = sendHandler(text);
         if (result == SendResult::kNotConnected)
         {
