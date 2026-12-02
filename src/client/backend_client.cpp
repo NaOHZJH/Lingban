@@ -374,7 +374,10 @@ struct BackendClient::State : std::enable_shared_from_this<BackendClient::State>
                       std::to_string(status));
     }
 
-    ws_ = WinHttpHandle(WinHttpWebSocketCompleteUpgrade(request_.value, 0));
+    {
+      std::lock_guard<std::mutex> lock(ws_mutex_);
+      ws_ = WinHttpHandle(WinHttpWebSocketCompleteUpgrade(request_.value, 0));
+    }
     if (!ws_) {
       return Fail(Reason::kHandshakeFailed,
                   "WebSocket upgrade failed: " + WinErrorText(GetLastError()));
