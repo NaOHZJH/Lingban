@@ -109,3 +109,12 @@ README.md
 - `openai_compat.py`：调用携带 `max_tokens = max_output_tokens`。
 - 删除 `core/persona.py::build_messages`（由 `assemble_context` 取代），相应测试迁移至 `tests/test_context.py`。
 - 当前 118 项测试及 `pip check` 通过；覆盖估算、整轮裁剪、成对保持、边界、超预算拒绝与请求记录字段。
+
+## 2026-12-02 关闭端点（POST /shutdown）
+
+- 与客户端约定：父进程退出前 `POST /shutdown`，等待 5 秒；超时由客户端 `TerminateProcess` 强制结束。
+- `app.py` 新增 `POST /shutdown`：带 `Origin` 头返回 403；未就绪或无关闭回调返回 503；成功返回 200 `{"status":"shutting_down"}` 后由 uvicorn 执行 lifespan 清理并退出。
+- `__main__.py` 改用显式 `uvicorn.Config` + `uvicorn.Server`，向 `app.state.request_shutdown` 注入 `server.should_exit` 置位回调；SIGINT 行为不变。
+- 关闭阶段等待在途任务上限由 5 秒改为 1.5 秒（最坏 3 秒），为客户端 5 秒窗口留余量。
+- 新增 `tests/test_shutdown.py`（成功、Origin 拒绝、无回调、未就绪、GET 405）。
+- 当前 123 项测试及 `pip check` 通过；冒烟验证：带 Origin 的 POST 返回 403 且进程存活；正常关闭（含在途请求）约 0.3 秒退出、退出码 0、端口释放；SIGINT 退出码 0。

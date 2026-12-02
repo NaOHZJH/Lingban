@@ -136,3 +136,9 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 用户确认新增两个配置字段：`[model].context_window`（默认 32768，至少 4096）与 `[model].max_output_tokens`（默认 1024）；两者为整数，且 `context_window` 必须比 `max_output_tokens` 大 1536 以上。输入预算按 `context_window − max_output_tokens − 512` 计算。
 
 用户确认：当前输入连最小上下文（人格 + 当前输入）都放不下时，返回消息级 `INVALID_INPUT`，不创建会话，不采用静默截断。历史按整轮从新到旧在组装期裁剪，不删除会话存储；存储上限（50 轮 / 32,768 字符）保持不变。调用模型时携带 `max_tokens = max_output_tokens`。启发式压缩与滚动摘要不在本轮范围。
+
+## 2026-12-02 进程关闭约定确认
+
+用户与客户端开发人员协调后确认：父进程退出前向 `POST http://127.0.0.1:<端口>/shutdown` 请求关闭，响应返回后后端执行生命周期清理并退出；客户端最多等待 5 秒，超时仍未退出则调用 `TerminateProcess` 强制结束。父进程异常崩溃时由客户端 Job Object（kill-on-close）兜底。
+
+服务端实现：关闭端点拒绝带 `Origin` 的请求（403），未就绪或无关闭回调时返回 503；仅通过 `python -m ai_service` 启动时可用。关闭阶段等待在途任务上限设为 1.5 秒（最坏 3 秒），保证在客户端的 5 秒窗口内完成退出。`/shutdown` 的 token 鉴权为后续可选加固，当前依赖回环绑定与 Origin 拒绝。
