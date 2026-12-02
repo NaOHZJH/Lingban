@@ -2,15 +2,28 @@
 #include <iostream>
 #include <filesystem>
 #include <chrono>
+#include <format>
 
 Log::Log()
 {
-    const auto zoneTime = std::chrono::zoned_time{std::chrono::current_zone(), std::chrono::system_clock::now()};
-    std::string fileName = std::format("{}_{:%Y%m%d}_{}", "LBPET", zoneTime, ".log");
-    const std::filesystem::path logDirectory = "logs/";
-    if (!std::filesystem::exists(logDirectory))
-        std::filesystem::create_directory(logDirectory);
-    logFile.open(logDirectory / fileName, std::ios::out | std::ios::app);
+    try
+    {
+        const auto now = std::chrono::system_clock::now();
+        std::string fileName = std::format("LBPET_{:%Y%m%d}_.log", now);
+        try
+        {
+            const auto local = std::chrono::zoned_time{std::chrono::current_zone(), now};
+            fileName = std::format("LBPET_{:%Y%m%d}_.log", local);
+        }
+        catch (const std::exception&) {} // Missing timezone data: use UTC.
+        const std::filesystem::path logDirectory = "logs/";
+        std::error_code ec;
+        std::filesystem::create_directories(logDirectory, ec);
+        if (!ec)
+            logFile.open(logDirectory / fileName, std::ios::out | std::ios::app);
+    }
+    catch (const std::exception&) {} // Logging must retain the stderr fallback.
+
     return;
 }
 
