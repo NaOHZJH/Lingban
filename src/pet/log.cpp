@@ -26,15 +26,18 @@ std::ostream &Log::out()
 
 void Log::error(const std::string &module, const std::string &message)
 {
+    std::lock_guard<std::mutex> lock(mutex);
     out() << "[" << module << ", Error] " << message << std::endl;
 }
 
 void Log::warning(const std::string &module, const std::string &message)
 {
+    std::lock_guard<std::mutex> lock(mutex);
     out() << "[" << module << ", Warning] " << message << std::endl;
 }
 
 void Log::info(const std::string &module, const std::string &message)
 {
+    std::lock_guard<std::mutex> lock(mutex);
     out() << "[" << module << ", Info] " << message << std::endl;
 }

@@ -1,11 +1,13 @@
 #pragma once
 #include <fstream>
+#include <mutex>
 #include <string>
 
 class Log
 {
 private:
     std::ofstream logFile;
+    std::mutex mutex;
     std::ostream &out();
 
 public:
