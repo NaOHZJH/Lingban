@@ -192,11 +192,12 @@ struct BackendClient::State : std::enable_shared_from_this<BackendClient::State>
       RequestClose(BackendEvent::DisconnectReason::kLocalClose, "client destroyed",
                    WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS);
       WaitStopped(options.close_timeout + std::chrono::milliseconds(500));
-      if (!stopped_.load()) {
+      if (active_threads_.load() != 0) {
         AbortClose(WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS);
       }
       if (!WaitStopped(std::chrono::milliseconds(500))) {
         // A peer that never answers must not hang the owner's thread.
+        std::lock_guard<std::mutex> lock(thread_mutex_);
         DetachThread(worker_);
         DetachThread(reader_);
         return;
@@ -256,6 +257,8 @@ struct BackendClient::State : std::enable_shared_from_this<BackendClient::State>
   }
 
   bool StartReader() {
+    std::lock_guard<std::mutex> lock(thread_mutex_);
+    if (shutdown_started_.load()) { return false; }
     active_threads_.fetch_add(1);
     try {
       reader_ = std::thread([self = shared_from_this()] { self->ReaderMain(); });
@@ -275,6 +278,7 @@ struct BackendClient::State : std::enable_shared_from_this<BackendClient::State>
       ws_.Reset();
       session_.Reset();
     }
+    NotifyStopped();
   }
 
   bool Fail(BackendEvent::DisconnectReason reason, std::string detail) {
@@ -603,11 +607,11 @@ struct BackendClient::State : std::enable_shared_from_this<BackendClient::State>
   }
 
   bool WaitStopped(std::chrono::milliseconds timeout) {
-    if (stopped_.load()) {
+    if (active_threads_.load() == 0) {
       return true;
     }
     std::unique_lock<std::mutex> lock(wait_mutex_);
-    return wait_cv_.wait_for(lock, timeout, [this] { return stopped_.load(); });
+    return wait_cv_.wait_for(lock, timeout, [this] { return active_threads_.load() == 0; });
   }
 
   void Finish(BackendEvent::DisconnectReason reason, std::string detail) {
@@ -757,6 +761,7 @@ struct BackendClient::State : std::enable_shared_from_this<BackendClient::State>
   std::atomic<DWORD> worker_tid_{0};
   std::atomic<DWORD> reader_tid_{0};
 
+  std::mutex thread_mutex_;
   std::thread worker_;
   std::thread reader_;
 
