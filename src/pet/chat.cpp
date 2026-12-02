@@ -1,0 +1,264 @@
+#include "include/chat.hpp"
+#include "desktop_pet/client/backend_client.hpp"
+#include "desktop_pet/client/controller.hpp"
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <chrono>
+#include <utility>
+#include <vector>
+
+namespace
+{
+    const int firstPort = 8000;
+    const int lastPort = 8010; // shortcut: 端口范围写死, 后端换到范围外时要改这里
+    const std::chrono::milliseconds probeTimeout{2500}; // 关闭端口在这台机器上也要 ~2s 才回绝
+    const std::chrono::milliseconds attemptTimeout{900}; // 单个端口的 WebSocket 握手预算
+    const std::chrono::milliseconds retryDelay{1500};    // 一轮扫空后歇多久再扫
+
+    // 同时在监听的本机端口: 并发非阻塞连接, 一次 select 等全部结果
+    std::vector<int> listeningPorts(std::chrono::milliseconds budget)
+    {
+        WSADATA data{};
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
+            return {};
+        struct Cleanup {
+            std::vector<SOCKET> handles;
+            ~Cleanup() { for (auto handle : handles) closesocket(handle); WSACleanup(); }
+        } cleanup;
+        cleanup.handles.reserve(lastPort - firstPort + 1);
+        std::vector<SOCKET> sockets;
+        std::vector<int> ports;
+        fd_set writable;
+        FD_ZERO(&writable);
+        for (int port = firstPort; port <= lastPort; ++port)
+        {
+            const SOCKET socketHandle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (socketHandle == INVALID_SOCKET)
+                continue;
+            cleanup.handles.push_back(socketHandle);
+            u_long nonBlocking = 1;
+            ioctlsocket(socketHandle, FIONBIO, &nonBlocking);
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons((u_short)port);
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            connect(socketHandle, (const sockaddr *)&address, sizeof(address));
+            sockets.push_back(socketHandle);
+            ports.push_back(port);
+            FD_SET(socketHandle, &writable);
+        }
+
+        timeval timeout{};
+        timeout.tv_sec = (long)budget.count() / 1000;
+        timeout.tv_usec = ((long)budget.count() % 1000) * 1000;
+        std::vector<int> open;
+        if (select(0, nullptr, &writable, nullptr, &timeout) > 0)
+        {
+            for (std::size_t i = 0; i < sockets.size(); ++i)
+            {
+                if (FD_ISSET(sockets[i], &writable) == 0)
+                    continue;
+                int error = 0;
+                int size = sizeof(error);
+                getsockopt(sockets[i], SOL_SOCKET, SO_ERROR, (char *)&error, &size);
+                if (error == 0)
+                    open.push_back(ports[i]);
+            }
+        }
+        return open;
+    }
+
+    std::wstring utf16FromUtf8(const std::string &text)
+    {
+        const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0);
+        if (size <= 0)
+            return {};
+        std::wstring out((std::size_t)size, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), out.data(), size);
+        return out;
+    }
+
+    std::string utf8FromWide(const std::wstring &text)
+    {
+        const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0, nullptr, nullptr);
+        if (size <= 0)
+            return {};
+        std::string out((std::size_t)size, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), out.data(), size, nullptr, nullptr);
+        return out;
+    }
+} // namespace
+
+Chat::Chat(Log &logger) : logger(logger)
+{
+    startScan();
+}
+
+Chat::~Chat()
+{
+    stop = true;
+    if (scanner.joinable())
+        scanner.join(); // 扫描中最多等一次连接预算
+    controller.reset(); // transport 回调引用 backend, 必须先毁 controller
+    backend.reset();
+    pending.reset();
+}
+
+SendResult Chat::send(const std::wstring &text)
+{
+    if (connected() == false)
+        return SendResult::kNotConnected;
+    if (controller->has_active_request())
+        return SendResult::kBusy;
+    const std::string utf8 = utf8FromWide(text);
+    if (utf8.empty())
+        return SendResult::kInvalid;
+    return controller->SendText(utf8) ? SendResult::kSent : SendResult::kInvalid;
+}
+
+bool Chat::connected() const
+{
+    return controller != nullptr && controller->connected();
+}
+
+void Chat::pump(const Handler &handler)
+{
+    adopt();
+    if (controller == nullptr || handler == nullptr)
+        return;
+
+    desktop_pet::client::BackendEvent backendEvent;
+    while (backend->events().TryPop(backendEvent))
+        controller->HandleBackendEvent(backendEvent);
+
+    std::wstring text; // 一帧内的片段合成一次插入, 免得每个片段都重画气泡
+    const auto flush = [&] {
+        if (text.empty() == false)
+        {
+            handler(Event{Event::Type::kTextDelta, text});
+            text.clear();
+        }
+    };
+
+    bool lost = false;
+    desktop_pet::client::ControllerEvent event;
+    while (controller->TryPopEvent(event))
+    {
+        switch (event.type)
+        {
+        case desktop_pet::client::ControllerEvent::Type::kTextDelta:
+            text += utf16FromUtf8(event.text);
+            continue;
+        case desktop_pet::client::ControllerEvent::Type::kDone:
+            flush();
+            handler(Event{Event::Type::kDone, {}});
+            break;
+        case desktop_pet::client::ControllerEvent::Type::kError:
+            flush();
+            handler(Event{Event::Type::kError, utf16FromUtf8(event.error_message)});
+            break;
+        case desktop_pet::client::ControllerEvent::Type::kDisconnected:
+            lost = true;
+            break;
+        case desktop_pet::client::ControllerEvent::Type::kConnected:
+        case desktop_pet::client::ControllerEvent::Type::kEmotion:
+            break; // 情绪留给动画, 气泡不展示
+        }
+    }
+    flush();
+
+    if (lost)
+    {
+        dropConnection();
+        handler(Event{Event::Type::kDisconnected, {}});
+        startScan();
+    }
+}
+
+void Chat::startScan()
+{
+    if (scanner.joinable())
+        scanner.join(); // 找到后端的那次扫描已自行退出, 这里只是收线程
+    stop = false;
+    scanner = std::thread([this] {
+        while (!stop)
+        {
+            try { scanLoop(); return; }
+            catch (const std::exception& error)
+            {
+                try { logger.error("Chat", error.what()); } catch (...) {}
+            }
+            catch (...) {}
+            for (int i = 0; i < 15 && !stop; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    });
+}
+
+void Chat::scanLoop()
+{
+    using namespace desktop_pet::client;
+    logger.info("Chat", "Scanning 127.0.0.1:" + std::to_string(firstPort) + "-" + std::to_string(lastPort));
+    while (stop == false)
+    {
+        for (const int port : listeningPorts(probeTimeout))
+        {
+            if (stop)
+                break;
+            BackendOptions options;
+            options.port = std::to_string(port);
+            options.connect_timeout = attemptTimeout;
+            options.handshake_timeout = attemptTimeout;
+            auto candidate = std::make_unique<BackendClient>(options);
+            candidate->Start();
+            BackendEvent event;
+            const bool connected =
+                candidate->events().WaitPop(event, attemptTimeout) && event.type == BackendEvent::Type::kConnected;
+            if (connected == false)
+                continue; // 在监听但不是我们的服务, candidate 析构时自己收尾
+            candidate->events().Push(event, true); // 留给主线程喂 controller
+            {
+                std::lock_guard<std::mutex> lock(handoffMutex);
+                pending = std::move(candidate);
+            }
+            logger.info("Chat", "Backend found on port " + std::to_string(port));
+            return; // 连接交给主线程, 本次扫描结束
+        }
+        for (auto waited = std::chrono::milliseconds(0); waited < retryDelay && stop == false;
+             waited += std::chrono::milliseconds(100))
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+
+void Chat::adopt()
+{
+    std::unique_ptr<desktop_pet::client::BackendClient> found;
+    {
+        std::lock_guard<std::mutex> lock(handoffMutex);
+        found = std::move(pending);
+    }
+    if (found == nullptr)
+        return;
+
+    backend = std::move(found);
+    desktop_pet::client::BackendClient *raw = backend.get();
+    desktop_pet::client::ControllerTransport transport;
+    transport.send = [raw](std::string frame) { raw->Send(std::move(frame)); };
+    transport.close = [raw] { raw->Close(); };
+    desktop_pet::client::ControllerOptions options;
+    options.session_id = sessionId;
+    controller = std::make_unique<desktop_pet::client::ConversationController>(std::move(transport), options);
+    sessionId = controller->session_id(); // 首连生成, 重连沿用
+}
+
+void Chat::dropConnection()
+{
+    controller.reset();
+    backend.reset();
+}
+

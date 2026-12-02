@@ -19,7 +19,7 @@ ENV/
 .nox/
 
 # Packaging and build output
-/build/
+build/
 /dist/
 *.egg-info/
 *.egg
@@ -32,6 +32,32 @@ pip-wheel-metadata/
 coverage.xml
 htmlcov/
 /test-results/
+
+# C++ / CMake build, dependency and IDE output
+build/
+cmake-build-*/
+out/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+_deps/
+compile_commands.json
+*.ninja
+.ninja_*
+*.vcxproj
+*.vcxproj.*
+*.sln
+*.suo
+*.user
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+*.ilk
 
 # Local environment and credentials; keep shareable templates
 .env
@@ -78,3 +104,6 @@ Desktop.ini
 # Dependency manifests and lockfiles are intentionally tracked.
 # Put private configuration in .env, *.local.* or config.local/.
 # Keep shared defaults and example configuration free of secrets.
+
+# Legacy root client workspace
+/client/

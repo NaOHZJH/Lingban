@@ -9,11 +9,11 @@
 | 项目 | 已确认内容 |
 | --- | --- |
 | 开发职责 | 用户负责 Python AI 服务、C++ 客户端网络通信模块及双端联调；窗口、界面和角色渲染不因此纳入用户职责 |
-| 客户端技术栈 | 使用 C++ + GLFW；网络通信采用 Boost.Asio + Boost.Beast |
+| 客户端技术栈 | 使用 C++ + GLFW；网络通信采用 Windows 原生 WinHTTP（WebSocket API） |
 | 服务端开发语言 | 仅使用 Python 实现服务后端，开发版本为 Python 3.13 |
 | WebSocket 框架 | 使用 FastAPI 提供 WebSocket 服务 |
 | 模型与语音调用 | LLM 与 TTS 严格采用异步调用，流式接收与任务取消同样采用异步处理 |
-| 客户端调用接口 | 由 Python 后端提供 WebSocket 服务，C++ 客户端通过 Boost.Asio + Boost.Beast 直接连接后端 WebSocket |
+| 客户端调用接口 | 由 Python 后端提供 WebSocket 服务，C++ 客户端通过 Windows 原生 WinHTTP WebSocket 直接连接后端 WebSocket |
 | 正式应用启动方式 | Python 后端进程由 C++ 客户端作为独立子进程启动并管理，服务端随客户端同时启动 |
 | 开发调试启动方式 | 允许通过命令行直接调用 Python 启动服务，不依赖客户端进程管理 |
 | 模拟客户端 | 仅作为开发调试与验收工具，不作为交付产物，不打入正式安装包 |
@@ -62,7 +62,7 @@
 | 交付与集成 | 完整 PyInstaller onedir 产物、构建配置、依赖与启动说明、无密钥配置示例、接口文档和测试方法 | 将完整产物集成到 C++ 客户端安装包，保留依赖布局，配置后端进程启动并完成安装后的连接与打包验证 |
 | 联调 | 使用仅供开发的模拟客户端验证后端，并协助定位服务端问题；模拟客户端不纳入交付产物 | 验证真实客户端调用、交互展示与生命周期集成 |
 
-上表按组件划分职责，不代表由不同人员分别实现。用户负责 Python AI 服务及客户端中的 C++ 网络通信模块，包括连接、消息编解码、请求状态和双端联调；界面展示与角色渲染仍由客户端相应模块负责。进程管理模块的实现分工与平台 API 在集成阶段约定。网络通信直接使用 Boost.Asio + Boost.Beast，不再采用 Rust 转发层。
+上表按组件划分职责，不代表由不同人员分别实现。用户负责 Python AI 服务及客户端中的 C++ 网络通信模块，包括连接、消息编解码、请求状态和双端联调；界面展示与角色渲染仍由客户端相应模块负责。进程管理模块的实现分工与平台 API 在集成阶段约定。网络通信直接使用 Windows 原生 WinHTTP WebSocket（2026-12-01 起，取代 Boost.Asio + Boost.Beast），不再采用 Rust 转发层。
 
 消息结构、协议版本、请求与会话标识、取消后的记录规则、错误码和终止语义已按《通信协议》v0.1 与《会话数据结构》v0.1 确认（2026-11-29）；仍待明确的实现细节见协议文档的“定稿记录与遗留事项”。
 
@@ -123,6 +123,8 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 
 用户已确认客户端采用 C++ + GLFW，客户端网络通信采用 Boost.Asio + Boost.Beast；用户同时承担 Python 后端与 C++ 通信模块的开发和联调。该确认取代原 Tauri 2 / Rust 转发 / Tauri Sidecar 相关约束。
 
+> 其中 Boost.Asio + Boost.Beast 的选型已被 2026-12-01 的「客户端网络库变更确认」取代，现为 WinHTTP WebSocket + nlohmann/json。
+
 保留 Python 3.13、FastAPI WebSocket、异步 LLM/TTS、PyInstaller onedir 及用户数据目录分离方案。Qt 6 不作为本项目通信依赖，也不自行实现 WebSocket 握手与分帧。
 
 实施建议、模块边界和验收步骤见 [C++ 客户端通信实施方案](cpp-client-communication.md)。该文中的线程安排、类名、进程管理 API 与具体依赖版本均为实施建议或待确认项，不能视为用户已确认的额外选型。
@@ -142,3 +144,24 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 用户与客户端开发人员协调后确认：父进程退出前向 `POST http://127.0.0.1:<端口>/shutdown` 请求关闭，响应返回后后端执行生命周期清理并退出；客户端最多等待 5 秒，超时仍未退出则调用 `TerminateProcess` 强制结束。父进程异常崩溃时由客户端 Job Object（kill-on-close）兜底。
 
 服务端实现：关闭端点拒绝带 `Origin` 的请求（403），未就绪或无关闭回调时返回 503；仅通过 `python -m ai_service` 启动时可用。关闭阶段等待在途任务上限设为 1.5 秒（最坏 3 秒），保证在客户端的 5 秒窗口内完成退出。`/shutdown` 的 token 鉴权为后续可选加固，当前依赖回环绑定与 Origin 拒绝。
+## 2026-12-01 客户端网络库变更确认
+
+用户确认：客户端网络通信改用 Windows 原生 WinHTTP WebSocket API（`WinHttpOpen` / `WinHttpWebSocketCompleteUpgrade` / `WinHttpWebSocketSend` / `WinHttpWebSocketReceive` / `WinHttpWebSocketClose`，WinHTTP 本身运行在 Winsock 之上），不再使用 Boost.Asio 与 Boost.Beast；协议 JSON 编解码改用随仓库分发的 nlohmann/json 单头文件（v3.12.0，MIT，`third_party/nlohmann/json.hpp`），不再使用 Boost.JSON。
+
+该确认取代 2026-11-30 记录中的 Boost.Asio + Boost.Beast 选型。Python 3.13、FastAPI WebSocket、异步 LLM/TTS、GLFW、PyInstaller onedir 及用户数据目录分离方案保持不变；“不自行实现 WebSocket 握手与分帧”的约束继续有效，握手、分帧与 ping/pong 由 WinHTTP 完成。
+
+客户端构建因此不再需要下载或安装任何第三方库，只要求 Windows 8 及以上（`WinHttpWebSocketCompleteUpgrade` 的最低版本）。实施细节见 [C++ 客户端通信实施方案](cpp-client-communication.md) 与 [src/client/README.md](../src/client/README.md)。
+
+## 2026-12-01 Rust 方案评估记录
+
+评估结论：不采用 Rust，客户端保留 C++ + WinHTTP WebSocket 实现。
+
+评估前提：本机 Rust 1.100.0（`x86_64-pc-windows-msvc`）可用；仓库无既有 Rust 代码。
+
+| 形态 | 估算 | 未采纳原因 |
+| --- | --- | --- |
+| 仅网络层换 Rust（staticlib + C ABI） | 约 1 周 | 已零依赖且验证通过的 WinHTTP 实现会被替换为 tokio-tungstenite + FFI 边界；引入双语言维护、panic 跨 FFI、CRT 一致性与混合调试风险，且不再使用 WinHTTP 原生栈 |
+| 整个客户端换 Rust（winit + OpenGL + 托盘） | 2–4 周 | 同时推翻 GLFW 选型与界面/渲染分工，托盘、对话框、动画、中文排版需重做 |
+| Rust sidecar 进程 | 约 1 周 | 多进程编排落在“进程管理仍待约定”的未决范围，启动/退出协调与打包复杂度上升 |
+
+保留条件：若后续目标变为跨平台，或明确要单语言实现，应重新评估并优先按「整体 Rust」立项，不做“仅网络层 FFI”的折中。
