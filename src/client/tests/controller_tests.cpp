@@ -151,22 +151,22 @@ void test_completed_request() {
   controller.HandleBackendEvent(ConnectedEvent());
   CHECK(HasEvent(Drain(controller), client::ControllerEvent::Type::kConnected));
 
-  CHECK(controller.SendText(u8"  你好  "));
+  CHECK(controller.SendText("  你好  "));
   CHECK(fake.sent.size() == 1);
   CHECK(JsonStringField(fake.sent[0], "type") == "user_message");
-  CHECK(JsonStringField(fake.sent[0], "text") == u8"你好");
+  CHECK(JsonStringField(fake.sent[0], "text") == "你好");
   const auto ids = SentIds(fake.sent[0]);
   CHECK(ids.session == controller.session_id());
   CHECK(ids.request.rfind("req_", 0) == 0);
 
   controller.HandleBackendEvent(TextEvent(
-      MakeFrame(ids.session, ids.request, "text_delta", u8R"({"seq":0,"text":"你"})")));
+      MakeFrame(ids.session, ids.request, "text_delta", R"({"seq":0,"text":"你"})")));
   controller.HandleBackendEvent(TextEvent(
-      MakeFrame(ids.session, ids.request, "text_delta", u8R"({"seq":2,"text":"c"})")));
+      MakeFrame(ids.session, ids.request, "text_delta", R"({"seq":2,"text":"c"})")));
   controller.HandleBackendEvent(TextEvent(
-      MakeFrame(ids.session, ids.request, "text_delta", u8R"({"seq":1,"text":"b"})")));
+      MakeFrame(ids.session, ids.request, "text_delta", R"({"seq":1,"text":"b"})")));
   controller.HandleBackendEvent(TextEvent(
-      MakeFrame(ids.session, ids.request, "text_delta", u8R"({"seq":1,"text":"b"})")));
+      MakeFrame(ids.session, ids.request, "text_delta", R"({"seq":1,"text":"b"})")));
   controller.HandleBackendEvent(TextEvent(
       MakeFrame(ids.session, ids.request, "emotion", R"({"value":"happy"})")));
   controller.HandleBackendEvent(TextEvent(
@@ -175,7 +175,7 @@ void test_completed_request() {
   const auto events = Drain(controller);
   const auto texts = DeltaTexts(events);
   CHECK(texts.size() == 3);
-  CHECK(texts.size() == 3 && texts[0] == u8"你");
+  CHECK(texts.size() == 3 && texts[0] == "你");
   CHECK(texts.size() == 3 && texts[1] == "b");
   CHECK(texts.size() == 3 && texts[2] == "c");
   const auto* emotion = FindEvent(events, client::ControllerEvent::Type::kEmotion);
@@ -416,7 +416,7 @@ void test_local_invalid_text() {
   controller.HandleBackendEvent(ConnectedEvent());
   (void)Drain(controller);
 
-  CHECK(!controller.SendText(u8"   "));
+  CHECK(!controller.SendText("   "));
   CHECK(fake.sent.empty());
   const auto events = Drain(controller);
   const auto* error = FindEvent(events, client::ControllerEvent::Type::kError);

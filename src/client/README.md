@@ -6,7 +6,7 @@
 
 | 项目 | 选择 |
 | --- | --- |
-| 语言标准 | C++17 |
+| 语言标准 | C++20 |
 | 构建系统 | CMake ≥ 3.20 |
 | 依赖 | Windows 原生 WinHTTP（系统库，链接 `winhttp.lib`）；协议 JSON 使用随仓库分发的 nlohmann/json v3.12.0 单头文件（MIT，`third_party/nlohmann/json.hpp`） |
 | 依赖获取 | 无需下载或安装：头文件随源码分发，WinHTTP 由 Windows SDK 提供 |

@@ -101,10 +101,10 @@ std::string text_field(const std::string& raw, int line) {
 }
 
 void test_encode_user_message() {
-  const std::string raw = client::encode_user_message("sess_1", "req_1", u8"  你好  ");
+  const std::string raw = client::encode_user_message("sess_1", "req_1", "  你好  ");
   CHECK(raw == expected_frame("sess_1", "req_1", "user_message",
-                              u8"{\"text\":\"你好\"}"));
-  CHECK(text_field(raw, __LINE__) == u8"你好");
+                              "{\"text\":\"你好\"}"));
+  CHECK(text_field(raw, __LINE__) == "你好");
 }
 
 void test_encode_cancel() {
@@ -115,22 +115,22 @@ void test_encode_cancel() {
 void test_text_limits_and_frame_size() {
   std::string chinese;
   for (int i = 0; i < 8000; ++i) {
-    chinese += u8"你";
+    chinese += "你";
   }
   const std::string raw = client::encode_user_message("s", "r", chinese);
   CHECK(raw.size() <= client::kMaxFrameBytes);
   CHECK(client::utf8_char_count(text_field(raw, __LINE__)) == 8000u);
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidInput,
-                    client::encode_user_message("s", "r", chinese + u8"你"));
+                    client::encode_user_message("s", "r", chinese + "你"));
 
   std::string emoji;
   for (int i = 0; i < 8000; ++i) {
-    emoji += u8"\U0001F600";
+    emoji += "\U0001F600";
   }
   CHECK(client::utf8_char_count(emoji) == 8000u);
   CHECK(!client::encode_user_message("s", "r", emoji).empty());
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidInput,
-                    client::encode_user_message("s", "r", emoji + u8"\U0001F600"));
+                    client::encode_user_message("s", "r", emoji + "\U0001F600"));
 
   // Control characters escape to six bytes each, so this still fits 64 KiB.
   const std::string controls(8000, '\x01');
@@ -139,11 +139,11 @@ void test_text_limits_and_frame_size() {
 }
 
 void test_trim_whitespace() {
-  CHECK(client::trim_unicode_whitespace(u8"　你好　") == u8"你好");
-  CHECK(client::trim_unicode_whitespace(u8"\t\n\r   中 文　") == u8"中 文");
-  CHECK(client::trim_unicode_whitespace(u8" 　  ") == "");
+  CHECK(client::trim_unicode_whitespace("　你好　") == "你好");
+  CHECK(client::trim_unicode_whitespace("\t\n\r   中 文　") == "中 文");
+  CHECK(client::trim_unicode_whitespace(" 　  ") == "");
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidInput,
-                    client::encode_user_message("s", "r", u8"　 \t"));
+                    client::encode_user_message("s", "r", "　 \t"));
 }
 
 void test_invalid_utf8() {
@@ -153,7 +153,7 @@ void test_invalid_utf8() {
   const std::string too_large("\xF4\x90\x80\x80", 4);
   const std::string bad_continuation("\xE4\x28\xA1", 3);
 
-  CHECK(client::is_valid_utf8(u8"你好😀"));
+  CHECK(client::is_valid_utf8("你好😀"));
   CHECK(!client::is_valid_utf8(truncated));
   CHECK(!client::is_valid_utf8(overlong));
   CHECK(!client::is_valid_utf8(surrogate));
@@ -188,7 +188,7 @@ void test_invalid_ids() {
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage,
                     client::encode_user_message(std::string(65, 'a'), "r", "x"));
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage,
-                    client::encode_user_message(u8"会话", "r", "x"));
+                    client::encode_user_message("会话", "r", "x"));
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage, client::encode_cancel("s", "a/b"));
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage, client::encode_cancel("s", "a.b"));
 
@@ -199,12 +199,12 @@ void test_invalid_ids() {
 void test_decode_text_delta() {
   const auto message = client::decode_server_message(
       make_frame(quoted("sess_1"), quoted("req_1"), "text_delta",
-                 u8R"({"seq":0,"text":"你好"})"));
+                 R"({"seq":0,"text":"你好"})"));
   CHECK(message.type == client::MessageType::kTextDelta);
   CHECK(message.session_id.has_value() && *message.session_id == "sess_1");
   CHECK(message.request_id.has_value() && *message.request_id == "req_1");
   CHECK(message.seq == 0);
-  CHECK(message.text == u8"你好");
+  CHECK(message.text == "你好");
 
   CHECK_THROWS_CODE(
       client::ErrorCode::kInvalidMessage,
@@ -357,7 +357,7 @@ void test_decode_json_escapes_and_seq_range() {
   const auto escaped = client::decode_server_message(
       make_frame(quoted("s"), quoted("r"), "text_delta",
                  R"({"seq":1,"text":"\u4f60\u597d\ud83d\ude00"})"));
-  CHECK(escaped.text == u8"你好😀");
+  CHECK(escaped.text == "你好😀");
   CHECK(escaped.seq == 1);
 
   CHECK_THROWS_CODE(client::ErrorCode::kInvalidMessage,
