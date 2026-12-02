@@ -12,6 +12,10 @@ from openai import APIConnectionError, APITimeoutError, APIStatusError, AsyncOpe
 from ..config import ServiceConfig
 from ..protocol.errors import ErrorCode
 from .base import AsyncLLM, ChatMessage, LLMChunk, LLMError
+from .emotion import classify_emotion, parse_emotion_marker
+
+# 末尾暂扣的文本长度，足以容纳最长的情绪标记并留出边界余量
+_TAIL_BUFFER = 32
 
 
 def map_status(status: int) -> ErrorCode:
@@ -40,6 +44,7 @@ class OpenAICompatibleLLM:
 
     def __init__(self, config: ServiceConfig, *, client: AsyncOpenAI | None = None) -> None:
         self._model = config.model
+        self._max_output_tokens = config.max_output_tokens
         self._owns_client = client is None
         self._client = client or AsyncOpenAI(
             base_url=config.base_url,
@@ -55,13 +60,16 @@ class OpenAICompatibleLLM:
 
     async def stream(self, messages: list[ChatMessage]) -> AsyncIterator[LLMChunk]:
         payload = [{"role": message.role, "content": message.content} for message in messages]
+        user_text = messages[-1].content if messages else ""
         try:
             response = await self._client.chat.completions.create(
                 model=self._model,
                 messages=payload,
                 stream=True,
                 stream_options={"include_usage": True},
+                max_tokens=self._max_output_tokens,
             )
+            pending = ""  # 末尾暂扣文本，用于在流结束后识别并剥离情绪标记
             try:
                 async for chunk in response:
                     usage = getattr(chunk, "usage", None)
@@ -71,10 +79,20 @@ class OpenAICompatibleLLM:
                         continue
                     delta = chunk.choices[0].delta
                     text = getattr(delta, "content", None)
-                    if text:
-                        yield LLMChunk(text=text)
+                    if not text:
+                        continue
+                    pending += text
+                    if len(pending) > _TAIL_BUFFER:
+                        yield LLMChunk(text=pending[: -_TAIL_BUFFER])
+                        pending = pending[-_TAIL_BUFFER:]
             finally:
                 await response.close()
+
+            # 流结束后解析末尾情绪标记：剥离后补发干净文本与情绪
+            clean, emotion = parse_emotion_marker(pending)
+            if clean:
+                yield LLMChunk(text=clean)
+            yield LLMChunk(emotion=emotion if emotion is not None else classify_emotion(user_text))
         except APITimeoutError as exc:
             raise LLMError("模型请求超时", code=ErrorCode.MODEL_TIMEOUT) from exc
         except APIConnectionError as exc:

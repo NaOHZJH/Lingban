@@ -6,6 +6,10 @@ api_key = "replace-with-your-key"
 # 若使用环境变量，删除 api_key，改填以下字段；两者不能同时存在。
 # api_key_env = "DESKTOP_PET_API_KEY"
 timeout_seconds = 60
+# 模型上下文窗口与单次输出 token 上限，用于按预算裁剪历史。
+# context_window 至少 4096，且必须比 max_output_tokens 大 1536 以上。
+context_window = 32768
+max_output_tokens = 1024
 
 [logging]
 level = "INFO"

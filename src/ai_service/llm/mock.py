@@ -3,8 +3,8 @@
 import asyncio
 from collections.abc import AsyncIterator
 
-from ..protocol.models import Emotion
 from .base import ChatMessage, LLMChunk
+from .emotion import classify_emotion
 
 
 class MockLLM:
@@ -19,18 +19,8 @@ class MockLLM:
             await asyncio.sleep(self._delay)
             yield LLMChunk(text=reply[index : index + self._chunk_size])
         await asyncio.sleep(self._delay)
-        yield LLMChunk(emotion=self._emotion(text))
+        yield LLMChunk(emotion=classify_emotion(text))
 
     @staticmethod
     def _reply(text: str) -> str:
         return f"我听到了：{text[:120]}。我会在这里陪着你。"
-
-    @staticmethod
-    def _emotion(text: str) -> Emotion:
-        if any(word in text for word in ("开心", "高兴", "喜欢", "太好了")):
-            return Emotion.HAPPY
-        if any(word in text for word in ("难过", "伤心", "累", "疲惫", "不开心")):
-            return Emotion.SAD
-        if any(word in text for word in ("为什么", "吗", "？", "?")):
-            return Emotion.CURIOUS
-        return Emotion.NEUTRAL
