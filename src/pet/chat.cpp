@@ -24,7 +24,13 @@ namespace
     std::vector<int> listeningPorts(std::chrono::milliseconds budget)
     {
         WSADATA data{};
-        WSAStartup(MAKEWORD(2, 2), &data);
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
+            return {};
+        struct Cleanup {
+            std::vector<SOCKET> handles;
+            ~Cleanup() { for (auto handle : handles) closesocket(handle); WSACleanup(); }
+        } cleanup;
+        cleanup.handles.reserve(lastPort - firstPort + 1);
         std::vector<SOCKET> sockets;
         std::vector<int> ports;
         fd_set writable;
@@ -34,6 +40,7 @@ namespace
             const SOCKET socketHandle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             if (socketHandle == INVALID_SOCKET)
                 continue;
+            cleanup.handles.push_back(socketHandle);
             u_long nonBlocking = 1;
             ioctlsocket(socketHandle, FIONBIO, &nonBlocking);
             sockaddr_in address{};
@@ -63,9 +70,6 @@ namespace
                     open.push_back(ports[i]);
             }
         }
-        for (const SOCKET socketHandle : sockets)
-            closesocket(socketHandle);
-        WSACleanup();
         return open;
     }
 
@@ -181,7 +185,19 @@ void Chat::startScan()
     if (scanner.joinable())
         scanner.join(); // 找到后端的那次扫描已自行退出, 这里只是收线程
     stop = false;
-    scanner = std::thread([this] { scanLoop(); });
+    scanner = std::thread([this] {
+        while (!stop)
+        {
+            try { scanLoop(); return; }
+            catch (const std::exception& error)
+            {
+                try { logger.error("Chat", error.what()); } catch (...) {}
+            }
+            catch (...) {}
+            for (int i = 0; i < 15 && !stop; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    });
 }
 
 void Chat::scanLoop()
