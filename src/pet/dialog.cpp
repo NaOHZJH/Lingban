@@ -266,14 +266,15 @@ namespace
         GetWindowRect(inputWindow, &self);
         MONITORINFO info{};
         info.cbSize = sizeof(info);
-        GetMonitorInfoW(MonitorFromWindow(petWindow, MONITOR_DEFAULTTONEAREST), &info);
+        if (!GetMonitorInfoW(MonitorFromWindow(petWindow, MONITOR_DEFAULTTONEAREST), &info))
+            return;
         const int width = self.right - self.left, height = self.bottom - self.top;
         int x = (int)pet.left + ((int)(pet.right - pet.left) - width) / 2;
         int y = (int)pet.bottom + 8;
         if (y + height > info.rcWork.bottom)
             y = (int)pet.top - height - 8;
-        x = std::clamp(x, (int)info.rcWork.left, (int)info.rcWork.right - width);
-        y = std::clamp(y, (int)info.rcWork.top, (int)info.rcWork.bottom - height);
+        x = std::clamp(x, (int)info.rcWork.left, std::max((int)info.rcWork.left, (int)info.rcWork.right - width));
+        y = std::clamp(y, (int)info.rcWork.top, std::max((int)info.rcWork.top, (int)info.rcWork.bottom - height));
         SetWindowPos(inputWindow, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
@@ -285,14 +286,15 @@ namespace
         GetWindowRect(bubbleWindow, &self);
         MONITORINFO info{};
         info.cbSize = sizeof(info);
-        GetMonitorInfoW(MonitorFromWindow(petWindow, MONITOR_DEFAULTTONEAREST), &info);
+        if (!GetMonitorInfoW(MonitorFromWindow(petWindow, MONITOR_DEFAULTTONEAREST), &info))
+            return;
         const int width = self.right - self.left, height = self.bottom - self.top;
         int x = (int)pet.right + 8;
         if (x + width > (int)info.rcWork.right)
             x = (int)pet.left - width - 8;
         int y = (int)pet.top + ((int)(pet.bottom - pet.top) - height) / 2;
-        x = std::clamp(x, (int)info.rcWork.left, (int)info.rcWork.right - width);
-        y = std::clamp(y, (int)info.rcWork.top, (int)info.rcWork.bottom - height);
+        x = std::clamp(x, (int)info.rcWork.left, std::max((int)info.rcWork.left, (int)info.rcWork.right - width));
+        y = std::clamp(y, (int)info.rcWork.top, std::max((int)info.rcWork.top, (int)info.rcWork.bottom - height));
         SetWindowPos(bubbleWindow, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 

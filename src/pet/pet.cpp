@@ -35,8 +35,10 @@ namespace
         {
             GLFWmonitor *monitor = glfwGetPrimaryMonitor();
             int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
+            if (monitor == nullptr) return;
             glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-            const int maxX = areaX + areaW - side, maxY = areaY + areaH - side;
+            if (areaW <= 0 || areaH <= 0) return;
+            const int maxX = std::max(areaX, std::max(areaX, areaX + areaW - side)), maxY = std::max(areaY, std::max(areaY, areaY + areaH - side));
             int winX = 0, winY = 0;
             glfwGetWindowPos(window, &winX, &winY);
             const int curX = std::clamp(winX, areaX, maxX), curY = std::clamp(winY, areaY, maxY);
@@ -195,8 +197,8 @@ int main(int args, char *argv[])
             GLFWmonitor *monitor = glfwGetPrimaryMonitor();
             int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
             glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, areaX + areaW - side);
-            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, areaY + areaH - side);
+            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, std::max(areaX, areaX + areaW - side));
+            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, std::max(areaY, areaY + areaH - side));
             glfwSetWindowPos(window, nextX, nextY);
             lastX = screenX, lastY = screenY;
         }
