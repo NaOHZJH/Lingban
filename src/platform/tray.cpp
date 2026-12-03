@@ -1,26 +1,27 @@
-#include "include/tray.hpp"
+#include "tray.hpp"
+
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#define GLFW_EXPOSE_NATIVE_WIN32
-#include <GLFW/glfw3native.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <string>
+#include <utility>
 
 namespace
 {
     const wchar_t *TRAY_CLASS = L"LingbanTray";
     const UINT TRAY_CALLBACK = WM_APP + 1;
-    const int EXIT_ID = 1;
+    const int SETTINGS_ID = 1;
+    const int EXIT_ID = 2;
     const int trayId = 1001;
 
     HWND trayWindow = nullptr;
-    HWND petWindow = nullptr;
     NOTIFYICONDATAW icon{};
+    std::function<void()> showSettings;
+    std::function<void()> quit; // 置位, 由 platform 的消息循环收尾
 
-    // 右键菜单只有"退出": 选中就把 WM_CLOSE 丢给桌宠窗口, GLFW 收到后 shouldClose
     void showMenu(HWND hwnd)
     {
         POINT point{};
@@ -29,14 +30,18 @@ namespace
         HMENU menu = CreatePopupMenu();
         if (menu == nullptr)
             return;
+        AppendMenuW(menu, MF_STRING, SETTINGS_ID, L"设置");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, EXIT_ID, L"退出");
         SetForegroundWindow(hwnd); // 不先抢前台, 点菜单外面时收不起来
         const int command =
             TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, hwnd, nullptr);
         DestroyMenu(menu);
         PostMessageW(hwnd, WM_NULL, 0, 0); // 同上, 见 TrackPopupMenu 文档
-        if (command == EXIT_ID)
-            PostMessageW(petWindow, WM_CLOSE, 0, 0);
+        if (command == SETTINGS_ID && showSettings)
+            showSettings();
+        else if (command == EXIT_ID && quit)
+            quit();
     }
 
     LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -50,9 +55,10 @@ namespace
     }
 } // namespace
 
-Tray::Tray(GLFWwindow *window, Log &logger)
+Tray::Tray(Log &logger, std::function<void()> onSettings, std::function<void()> onExit)
 {
-    petWindow = glfwGetWin32Window(window);
+    showSettings = std::move(onSettings);
+    quit = std::move(onExit);
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
     WNDCLASSEXW cls{};
@@ -60,10 +66,9 @@ Tray::Tray(GLFWwindow *window, Log &logger)
     cls.lpfnWndProc = trayProc;
     cls.hInstance = instance;
     cls.lpszClassName = TRAY_CLASS;
-    RegisterClassExW(&cls);
+    RegisterClassExW(&cls); // 已经注册过就算了
 
-    // 隐藏的普通顶层窗口: 消息由 glfwPollEvents 派发。
-    // 不能用 HWND_MESSAGE, 那种窗口没法 SetForegroundWindow, 菜单点外面收不起来
+    // 隐藏的普通顶层窗口: 不能用 HWND_MESSAGE, 那种窗口没法 SetForegroundWindow
     trayWindow = CreateWindowExW(0, TRAY_CLASS, L"灵伴", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     if (trayWindow == nullptr)
     {
@@ -90,6 +95,8 @@ Tray::Tray(GLFWwindow *window, Log &logger)
 
 Tray::~Tray()
 {
+    showSettings = nullptr;
+    quit = nullptr;
     if (trayWindow == nullptr)
         return;
     Shell_NotifyIconW(NIM_DELETE, &icon);

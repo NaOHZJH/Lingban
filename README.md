@@ -203,4 +203,16 @@ cmake --build --preset default
 ctest --preset default
 ```
 
-产物为 `build/pet.exe` 与 `build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）。素材在 `build/assets/`，需从该目录启动。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。后端进程启动、鉴权与正式端口发现仍待约定。
+产物为 `build/pet.exe`、`build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）与统一入口 `build/platform.exe`。素材在 `build/assets/`，经 `platform.exe` 启动时按绝对路径传给桌宠，不再依赖启动目录。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。
+
+## 统一入口 platform（2026-12-03）
+
+`build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程都挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程。
+
+- 托盘右键菜单：`设置`、`退出`。退出时先给桌宠发 `WM_CLOSE`（等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
+- 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后立即按新配置重启两个子进程。
+- 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前素材目录，`pets` 为添加过的目录，只登记路径、不复制）。
+- 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
+- `pet.exe` 接受绝对素材目录参数（也兼容原来的 `assets/<名字>`），素材读取改为宽路径 + 内存解码，中文目录名可用。
+
+构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖。

@@ -1,11 +1,18 @@
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
 #include "include/anime.hpp"
 #include "include/chat.hpp"
 #include "include/dialog.hpp"
 #include "include/graphic.hpp"
-#include "include/tray.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <random>
 #include <string>
 #include <thread>
@@ -97,15 +104,24 @@ namespace
     };
 } // namespace
 
-int main(int args, char *argv[])
+int main()
 {
+    // 用宽字符命令行: argv 经 ANSI 转换会弄坏中文桌宠目录
+    int args = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &args);
+    std::filesystem::path directory = args > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(L"default");
+    LocalFree(argv);
+    std::error_code error;
+    if (std::filesystem::is_directory(directory, error) == false)
+        directory = std::filesystem::path(L"assets") / directory; // 直接运行 pet.exe 时仍按 build/assets/<名字> 找
+
     Log logger;
     Graphic graphic("Lingban Pet", logger);
     if (graphic.getStatus() == false)
     {
         return -1;
     }
-    Anime anime(graphic, logger, "assets/" + std::string(args > 1 ? argv[1] : "default"));
+    Anime anime(graphic, logger, directory);
     if (anime.getStatus() == false)
     {
         return -1;
@@ -119,12 +135,7 @@ int main(int args, char *argv[])
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
     }
-    // 任务栏没有图标, 托盘是唯一的鼠标退出入口(也可以按 Esc)
-    Tray tray(window, logger);
-    if (tray.getStatus() == false)
-    {
-        logger.error("Pet", "Tray unavailable, Esc is the only way to quit");
-    }
+    // 托盘与进程托管都在 platform; 这里只保留 Esc 作为兜底退出
     Wander wander;
     wander.rest(std::chrono::steady_clock::now()); // 启动先站几秒再开始溜达
     bool dragging = false;

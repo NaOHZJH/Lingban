@@ -275,6 +275,8 @@ C++ 侧以 `src/ai_service/protocol/models.py` 为唯一对齐基准：
 
 进程启动成功不等于后端就绪。现有业务 `cancel` 仅取消生成请求，不代表关闭服务；不得假定已有正式关闭接口。
 
+2026-12-03：`src/platform` 已按用户要求落定进程托管——`CreateProcessW` 拉起 `pet.exe` 与 `ai_service`，端口在 `8000-8010` 内取第一个可绑定者、桌宠后台扫描同一区间，退出先给桌宠 `WM_CLOSE` 再结束服务，Job Object 兜底；打包产物路径按 `<platform.exe 目录>\ai_service\ai_service.exe` 预留。本机连接鉴权仍未实现。
+
 ## 当前状态与待验证项
 
 - 已落盘：客户端 CMake 工程、协议编解码、BackendClient、ConversationController、EventQueue、调试 CLI、控制器/队列测试、mock 后端联调脚本与构建说明。

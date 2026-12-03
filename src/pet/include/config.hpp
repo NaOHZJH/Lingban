@@ -2,6 +2,7 @@
 
 #include "log.hpp"
 #include <cstddef>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -22,7 +23,7 @@ class Config
         std::size_t keys = 0; // 关键帧数, 算默认帧时长用
     };
 
-    Config(Log& logger, const std::string& directory,
+    Config(Log& logger, const std::filesystem::path& directory,
            const std::vector<Action>& actions);
 
     double frameMs(const std::string& action) const; // 构造期已算好

@@ -102,15 +102,14 @@ void read(Log& logger, const std::filesystem::path& path, int& steps,
 }
 } // namespace
 
-Config::Config(Log& logger, const std::string& directory,
+Config::Config(Log& logger, const std::filesystem::path& directory,
                const std::vector<Action>& actions)
     : steps(interpolation::defaultSteps)
 {
     for (const auto& action : actions) // 先算默认, 配置文件只需覆盖想改的动作
         durations[action.name] = defaultFrameMs(action.name, action.keys);
 
-    const std::filesystem::path path =
-        std::filesystem::path(directory) / FILE_NAME;
+    const std::filesystem::path path = directory / FILE_NAME;
     std::error_code ec;
     if (std::filesystem::exists(path, ec) == false)
         writeDefault(logger, path, actions, durations);

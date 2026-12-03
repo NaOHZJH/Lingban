@@ -36,6 +36,7 @@ project(desktop_pet LANGUAGES C CXX)
 
 option(DESKTOP_PET_BUILD_PET "Build the GLFW desktop pet host" ON)
 option(DESKTOP_PET_BUILD_CLIENT "Build the C++ client libraries, CLI and tests" ON)
+option(DESKTOP_PET_BUILD_PLATFORM "Build the platform host (tray, settings, child processes)" ON)
 
 if(DESKTOP_PET_BUILD_PET AND NOT DESKTOP_PET_BUILD_CLIENT)
   # pet 链接 client 的网络与控制器，关掉客户端就编不出 pet
@@ -50,4 +51,8 @@ endif()
 
 if(DESKTOP_PET_BUILD_PET)
   add_subdirectory(src/pet)
+endif()
+
+if(DESKTOP_PET_BUILD_PLATFORM)
+  add_subdirectory(src/platform)
 endif()

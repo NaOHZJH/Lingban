@@ -21,7 +21,7 @@ int main() {
     std::filesystem::create_directory(dir);
     { std::ofstream f(dir / "animation.conf"); f << "idle 320\n@steps 1e100\n@bake 1\n"; }
     Log logger;
-    Config config(logger, dir.string(), {{"idle", 2}});
+    Config config(logger, dir, {{"idle", 2}});
     check(config.frameMs("idle") == 320 && config.getSteps() == interpolation::maxSteps && config.getBake());
     std::filesystem::remove_all(dir);
     std::cerr << failures << " animation failures\n";

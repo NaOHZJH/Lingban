@@ -1,5 +1,8 @@
 #include "include/graphic.hpp"
 #include <glad/glad.h>
+#include <fstream>
+#include <iterator>
+#include <vector>
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 
@@ -14,6 +17,13 @@
 namespace
 {
     Log *errorLog = nullptr;
+
+    // 日志按 UTF-8 落盘: 中文素材目录名不乱码
+    std::string utf8(const std::filesystem::path &path)
+    {
+        const auto text = path.u8string();
+        return std::string(text.begin(), text.end());
+    }
 
     unsigned int compile(Log &logger, GLenum type, const char *src)
     {
@@ -251,17 +261,23 @@ void Graphic::clear()
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-unsigned int Graphic::loadTexture(const char *path)
+unsigned int Graphic::loadTexture(const std::filesystem::path &path)
 {
     if (!glReady)
     {
         return 0;
     }
+    // 用 ifstream 读盘: stbi_load 的窄路径走 ACP, 中文素材目录会打不开
+    std::ifstream file(path, std::ios::binary);
+    std::vector<unsigned char> bytes;
+    if (file.is_open())
+        bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     int texWidth = 0, texHeight = 0, comp = 0;
-    stbi_uc *pixels = stbi_load(path, &texWidth, &texHeight, &comp, 4); // 统一 RGBA, 透明底靠 alpha
+    stbi_uc *pixels = bytes.empty() ? nullptr
+                                    : stbi_load_from_memory(bytes.data(), (int)bytes.size(), &texWidth, &texHeight, &comp, 4); // 统一 RGBA, 透明底靠 alpha
     if (pixels == nullptr)
     {
-        logger.error("Graphic", std::string("Failed to load texture: ") + path);
+        logger.error("Graphic", "Failed to load texture: " + utf8(path));
         status = false;
         return 0;
     }
