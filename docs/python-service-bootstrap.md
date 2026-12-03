@@ -59,7 +59,7 @@ README.md
 
 ## 后续边界
 
-配置加载、WebSocket、内存会话和 mock 模型接口已实现；真实模型接入（OpenAI 兼容接口）已实现。持久化、文件日志、情绪细化、PyInstaller 打包和 客户端进程集成在后续步骤实施。正式监听和鉴权、后端进程参数和就绪通知仍待确认。正式应用仅由 C++ 客户端启动后端。
+配置加载、WebSocket、内存会话和 mock 模型接口已实现；真实模型接入（OpenAI 兼容接口）、文件日志与情绪输出已实现。持久化、PyInstaller 打包和客户端进程集成在后续步骤实施。正式监听和鉴权、后端进程参数和就绪通知仍待确认。正式应用仅由 C++ 客户端启动后端。
 
 ## 当前执行结果
 
@@ -92,3 +92,29 @@ README.md
 - 请求记录字段：`session_id`、`request_id`、`status`、`error_code`、`duration_ms`、`input_chars`、`usage`，不含对话正文。`LLMChunk` 新增 `usage` 字段；`openai_compat.py` 以 `stream_options={"include_usage": True}` 捕获 token 用量并清洗为三个稳定字段。
 - 不新增配置字段，复用 `[logging].level`；滚动策略为固定默认。
 - 当前 63 项测试及 `pip check` 通过；冒烟验证 `--mock` 下完成/取消各产生一条请求记录、应用事件写入 `ai_service.log`、记录不含正文。
+
+## 2026-11-30 情绪输出（结构化标记 + 规则兜底）
+
+- 采用方案 A：真实模型在回复末尾输出 `[emotion:<neutral|happy|sad|curious>]` 标记。新增 `src/ai_service/llm/emotion.py`：`parse_emotion_marker` 解析并剥离末尾标记，`classify_emotion` 提供规则兜底（自 `MockLLM._emotion` 抽取）。
+- `openai_compat.py` 的 `stream()` 做尾缓冲（末 32 字符暂扣），流结束后解析标记、剥离并补发干净文本，再 yield 情绪块；无合法标记时用 `classify_emotion(用户输入)` 兜底。
+- 情绪来源差异全部收敛在 LLM 适配层，统一通过 `LLMChunk.emotion` 交付；`ws.py` 与协议层零改动。
+- `MockLLM` 改为复用 `classify_emotion`；人格 `default.md` 追加情绪标记输出指令。
+- 当前 95 项测试及 `pip check` 通过；新增标记解析/规则分类单测与尾缓冲/兜底/跨边界 MockTransport 测试。
+
+## 2026-12-01 上下文预算（L1）
+
+- 新增 `src/ai_service/core/context.py`：`estimate_tokens`（CJK 1.5、其余 0.25，向上取整）、`ContextBudget`（`context_window − max_output_tokens − 512`）、`assemble_context`（人格 + 最近整轮历史 + 当前输入，整轮从新到旧保留）、`minimal_input_tokens` 与 `InputTooLarge`。
+- 配置新增 `[model].context_window`（默认 32768，≥4096）与 `max_output_tokens`（默认 1024，≥1），要求差值 ≥1536；`config.example.toml` 与 README 同步。
+- `ws.py`：请求创建前做最小预算检查，超预算返回消息级 `INVALID_INPUT` 且不创建会话；生成任务改用 `assemble_context`；请求记录新增 `prompt_tokens_estimated`。
+- `openai_compat.py`：调用携带 `max_tokens = max_output_tokens`。
+- 删除 `core/persona.py::build_messages`（由 `assemble_context` 取代），相应测试迁移至 `tests/test_context.py`。
+- 当前 118 项测试及 `pip check` 通过；覆盖估算、整轮裁剪、成对保持、边界、超预算拒绝与请求记录字段。
+
+## 2026-12-02 关闭端点（POST /shutdown）
+
+- 与客户端约定：父进程退出前 `POST /shutdown`，等待 5 秒；超时由客户端 `TerminateProcess` 强制结束。
+- `app.py` 新增 `POST /shutdown`：带 `Origin` 头返回 403；未就绪或无关闭回调返回 503；成功返回 200 `{"status":"shutting_down"}` 后由 uvicorn 执行 lifespan 清理并退出。
+- `__main__.py` 改用显式 `uvicorn.Config` + `uvicorn.Server`，向 `app.state.request_shutdown` 注入 `server.should_exit` 置位回调；SIGINT 行为不变。
+- 关闭阶段等待在途任务上限由 5 秒改为 1.5 秒（最坏 3 秒），为客户端 5 秒窗口留余量。
+- 新增 `tests/test_shutdown.py`（成功、Origin 拒绝、无回调、未就绪、GET 405）。
+- 当前 123 项测试及 `pip check` 通过；冒烟验证：带 Origin 的 POST 返回 403 且进程存活；正常关闭（含在途请求）约 0.3 秒退出、退出码 0、端口释放；SIGINT 退出码 0。

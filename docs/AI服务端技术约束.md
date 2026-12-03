@@ -129,6 +129,21 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 
 实施建议、模块边界和验收步骤见 [C++ 客户端通信实施方案](cpp-client-communication.md)。该文中的线程安排、类名、进程管理 API 与具体依赖版本均为实施建议或待确认项，不能视为用户已确认的额外选型。
 
+## 2026-11-30 情绪输出方案确认
+
+用户确认情绪输出采用方案 A（真实模型在回复末尾输出 `[emotion:<neutral|happy|sad|curious>]` 结构化标记）+ 统一接缝 + 规则兜底。服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。情绪来源差异收敛在 LLM 适配层，统一通过 `LLMChunk.emotion` 交付，不改动 WebSocket 与协议 v0.1 语义。此方案为未来切换独立情绪来源（二次分类或专用情绪模型）预留了接缝，但当前不引入额外调用。
+
+## 2026-12-01 上下文预算确认
+
+用户确认新增两个配置字段：`[model].context_window`（默认 32768，至少 4096）与 `[model].max_output_tokens`（默认 1024）；两者为整数，且 `context_window` 必须比 `max_output_tokens` 大 1536 以上。输入预算按 `context_window − max_output_tokens − 512` 计算。
+
+用户确认：当前输入连最小上下文（人格 + 当前输入）都放不下时，返回消息级 `INVALID_INPUT`，不创建会话，不采用静默截断。历史按整轮从新到旧在组装期裁剪，不删除会话存储；存储上限（50 轮 / 32,768 字符）保持不变。调用模型时携带 `max_tokens = max_output_tokens`。启发式压缩与滚动摘要不在本轮范围。
+
+## 2026-12-02 进程关闭约定确认
+
+用户与客户端开发人员协调后确认：父进程退出前向 `POST http://127.0.0.1:<端口>/shutdown` 请求关闭，响应返回后后端执行生命周期清理并退出；客户端最多等待 5 秒，超时仍未退出则调用 `TerminateProcess` 强制结束。父进程异常崩溃时由客户端 Job Object（kill-on-close）兜底。
+
+服务端实现：关闭端点拒绝带 `Origin` 的请求（403），未就绪或无关闭回调时返回 503；仅通过 `python -m ai_service` 启动时可用。关闭阶段等待在途任务上限设为 1.5 秒（最坏 3 秒），保证在客户端的 5 秒窗口内完成退出。`/shutdown` 的 token 鉴权为后续可选加固，当前依赖回环绑定与 Origin 拒绝。
 ## 2026-12-01 客户端网络库变更确认
 
 用户确认：客户端网络通信改用 Windows 原生 WinHTTP WebSocket API（`WinHttpOpen` / `WinHttpWebSocketCompleteUpgrade` / `WinHttpWebSocketSend` / `WinHttpWebSocketReceive` / `WinHttpWebSocketClose`，WinHTTP 本身运行在 Winsock 之上），不再使用 Boost.Asio 与 Boost.Beast；协议 JSON 编解码改用随仓库分发的 nlohmann/json 单头文件（v3.12.0，MIT，`third_party/nlohmann/json.hpp`），不再使用 Boost.JSON。
