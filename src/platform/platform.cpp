@@ -4,6 +4,7 @@
 #endif
 #include <windows.h>
 #include <objbase.h>
+#include <winhttp.h>
 
 #include "../pet/include/log.hpp"
 #include "process.hpp"
@@ -28,9 +29,100 @@ std::wstring quoted(const std::filesystem::path &path)
     return L"\"" + path.wstring() + L"\"";
 }
 
+struct WinHttpHandle
+{
+    explicit WinHttpHandle(HINTERNET handle) : value(handle) {}
+    ~WinHttpHandle()
+    {
+        if (value != nullptr)
+            WinHttpCloseHandle(value);
+    }
+    WinHttpHandle(const WinHttpHandle &) = delete;
+    WinHttpHandle &operator=(const WinHttpHandle &) = delete;
+
+    HINTERNET value;
+};
+
+// 按已确认的关闭协议请求后端优雅退出: POST http://127.0.0.1:<port>/shutdown
+bool requestShutdown(int port, Log &logger)
+{
+    if (port <= 0)
+        return false;
+
+    WinHttpHandle session(WinHttpOpen(L"LingbanPlatform/0.1", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (session.value == nullptr)
+    {
+        logger.warning("Platform", "WinHttpOpen failed: " + std::to_string(GetLastError()));
+        return false;
+    }
+    WinHttpSetTimeouts(session.value, 1000, 1000, 1000, 1000);
+
+    WinHttpHandle connection(WinHttpConnect(session.value, L"127.0.0.1", (INTERNET_PORT)port, 0));
+    if (connection.value == nullptr)
+    {
+        logger.warning("Platform", "WinHttpConnect failed: " + std::to_string(GetLastError()));
+        return false;
+    }
+
+    WinHttpHandle request(WinHttpOpenRequest(connection.value, L"POST", L"/shutdown", nullptr, WINHTTP_NO_REFERER,
+                                             WINHTTP_DEFAULT_ACCEPT_TYPES, 0));
+    if (request.value == nullptr)
+    {
+        logger.warning("Platform", "WinHttpOpenRequest failed: " + std::to_string(GetLastError()));
+        return false;
+    }
+
+    if (WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) == FALSE ||
+        WinHttpReceiveResponse(request.value, nullptr) == FALSE)
+    {
+        logger.warning("Platform", "AI service shutdown request failed: " + std::to_string(GetLastError()));
+        return false;
+    }
+
+    DWORD status = 0;
+    DWORD size = sizeof(status);
+    if (WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX) == FALSE)
+    {
+        logger.warning("Platform", "WinHttpQueryHeaders failed: " + std::to_string(GetLastError()));
+        return false;
+    }
+    if (status != 200)
+    {
+        logger.warning("Platform", "AI service shutdown returned HTTP " + std::to_string(status));
+        return false;
+    }
+    return true;
+}
+
+// 先请求 /shutdown, 最多等 5 秒, 仍未退出才强制结束
+void stopService(Process &service, int servicePort, Log &logger)
+{
+    if (service.running() == false)
+    {
+        service.terminate(); // 已退出: 只关闭句柄
+        return;
+    }
+
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    if (requestShutdown(servicePort, logger))
+        logger.info("Platform", "AI service shutdown requested");
+    else
+        logger.warning("Platform", "AI service shutdown request failed; waiting for exit");
+
+    const ULONGLONG now = GetTickCount64();
+    const DWORD remaining = now < deadline ? (DWORD)(deadline - now) : 0;
+    if (service.wait(remaining) == false)
+    {
+        logger.warning("Platform", "AI service did not exit within 5s; terminating");
+        service.terminate();
+    }
+}
+
 // 服务程序按 打包产物 > 仓库 .venv > py 启动器 依次尝试; pet 自己扫 8000-8010, 晚启动也能接上
 // shortcut: 只认这三种位置, 换部署布局时要同步改这里
-bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir)
+bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir, int &servicePort)
 {
     // 起得来但要 0.7s 内就退出, 基本是没装好或配置有问题: 记一笔, 不再试下一个位置
     const auto spawn = [&](const std::wstring &command, const std::filesystem::path &workdir,
@@ -48,7 +140,8 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
         return true;
     };
 
-    const std::wstring port = L" --port " + std::to_wstring(freePort());
+    servicePort = freePort();
+    const std::wstring port = L" --port " + std::to_wstring(servicePort);
     const std::filesystem::path packaged = dir / L"ai_service" / L"ai_service.exe";
     if (std::filesystem::exists(packaged))
         return spawn(quoted(packaged) + port, dir, packaged.string());
@@ -83,6 +176,7 @@ int main()
     Job job; // platform 崩溃时由系统连带结束子进程
     Process service;
     Process pet;
+    int servicePort = 0;
     Settings settings = load(paths);
 
     const auto startPet = [&] {
@@ -114,8 +208,8 @@ int main()
             if (pet.wait(5000) == false)
                 pet.terminate();
         }
-        service.terminate();
-        startService(service, job, logger, dir);
+        stopService(service, servicePort, logger);
+        startService(service, job, logger, dir, servicePort);
         startPet();
     });
 
@@ -123,7 +217,7 @@ int main()
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
 
-    startService(service, job, logger, dir); // 服务先起, 桌宠扫不到会自己重扫
+    startService(service, job, logger, dir, servicePort); // 服务先起, 桌宠扫不到会自己重扫
     startPet();
 
     MSG message{};
@@ -158,7 +252,7 @@ int main()
         if (pet.wait(5000) == false)
             pet.terminate();
     }
-    service.terminate();
+    stopService(service, servicePort, logger);
     CoUninitialize();
     return 0;
 }

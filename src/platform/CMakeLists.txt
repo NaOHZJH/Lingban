@@ -7,7 +7,8 @@ target_compile_features(desktop_pet_platform PRIVATE cxx_std_20)
 if(MSVC)
   target_compile_options(desktop_pet_platform PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
 endif()
-target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log user32 gdi32 shell32 ole32 ws2_32)
+target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log user32 gdi32 shell32 ole32 ws2_32
+                                             winhttp)
 set_target_properties(desktop_pet_platform PROPERTIES OUTPUT_NAME platform
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build")
 
