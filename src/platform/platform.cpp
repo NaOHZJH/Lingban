@@ -30,13 +30,18 @@ std::wstring quoted(const std::filesystem::path &path)
 
 // 服务程序按 打包产物 > 仓库 .venv > py 启动器 依次尝试; pet 自己扫 8000-8010, 晚启动也能接上
 // shortcut: 只认这三种位置, 换部署布局时要同步改这里
-bool startService(Process &service, Log &logger, const std::filesystem::path &dir)
+bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir)
 {
     // 起得来但要 0.7s 内就退出, 基本是没装好或配置有问题: 记一笔, 不再试下一个位置
     const auto spawn = [&](const std::wstring &command, const std::filesystem::path &workdir,
                            const std::string &how) {
         if (service.start(command, workdir) == false)
             return false;
+        // 服务也要挂进 Job: platform 崩溃时由系统连带结束, 不留下占用端口的孤儿进程
+        if (job.assign(service.native()) == false)
+            logger.warning("Platform",
+                           "AI service started but could not join the job object (error " +
+                               std::to_string(GetLastError()) + "); it may outlive platform");
         logger.info("Platform", "AI service: " + how);
         if (service.wait(700))
             logger.warning("Platform", "AI service exited right after start, check config.toml and ai_service install");
@@ -110,7 +115,7 @@ int main()
                 pet.terminate();
         }
         service.terminate();
-        startService(service, logger, dir);
+        startService(service, job, logger, dir);
         startPet();
     });
 
@@ -118,7 +123,7 @@ int main()
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
 
-    startService(service, logger, dir); // 服务先起, 桌宠扫不到会自己重扫
+    startService(service, job, logger, dir); // 服务先起, 桌宠扫不到会自己重扫
     startPet();
 
     MSG message{};
