@@ -4,7 +4,11 @@ project(desktop_pet_client VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(DESKTOP_PET_BUILD_TESTS "Build C++ client tests" ON)
+# 顶层工程已定义该选项并调用 enable_testing(); 单独配置 src/client 时自行补上
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  option(DESKTOP_PET_BUILD_TESTS "Build C++ client tests" ON)
+  enable_testing()
+endif()
 
 if(NOT WIN32)
   message(
@@ -52,7 +56,6 @@ endif()
 # Development-only tool: intentionally no install() rule.
 
 if(DESKTOP_PET_BUILD_TESTS)
-  enable_testing()
   add_subdirectory(tests)
 endif()
 

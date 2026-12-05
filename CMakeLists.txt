@@ -37,6 +37,9 @@ project(desktop_pet LANGUAGES C CXX)
 option(DESKTOP_PET_BUILD_PET "Build the GLFW desktop pet host" ON)
 option(DESKTOP_PET_BUILD_CLIENT "Build the C++ client libraries, CLI and tests" ON)
 option(DESKTOP_PET_BUILD_PLATFORM "Build the platform host (tray, settings, child processes)" ON)
+option(DESKTOP_PET_BUILD_TESTS "Build C++ tests" ON)
+
+enable_testing()
 
 # 产品入口按 GUI 子系统链接: 直接运行时不再弹控制台窗口。入口函数仍是 main(),
 # 所以 MSVC/clang 要显式指定 mainCRTStartup; MinGW 的 -mwindows 自带 WinMain 包装。
@@ -61,7 +64,6 @@ if(DESKTOP_PET_BUILD_PET AND NOT DESKTOP_PET_BUILD_CLIENT)
 endif()
 
 if(DESKTOP_PET_BUILD_CLIENT)
-  enable_testing()
   add_subdirectory(src/client)
 endif()
 
@@ -70,5 +72,35 @@ if(DESKTOP_PET_BUILD_PET)
 endif()
 
 if(DESKTOP_PET_BUILD_PLATFORM)
-  add_subdirectory(src/platform)
+  # 统一入口: 托盘、设置界面, 并用 CreateProcessW 托管 ai_service 与 pet
+  set(DESKTOP_PET_PLATFORM_DIR "${CMAKE_SOURCE_DIR}/src/platform")
+  add_executable(desktop_pet_platform
+                 "${DESKTOP_PET_PLATFORM_DIR}/platform.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/process.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/settings.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/settings_window.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/tray.cpp")
+  desktop_pet_gui_app(desktop_pet_platform) # 无控制台窗口
+  target_include_directories(desktop_pet_platform PRIVATE "${CMAKE_SOURCE_DIR}/third_party")
+  target_compile_features(desktop_pet_platform PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(desktop_pet_platform PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+  endif()
+  target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log user32 gdi32 shell32 ole32 ws2_32
+                                               winhttp)
+  set_target_properties(desktop_pet_platform PROPERTIES OUTPUT_NAME platform
+                        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build")
+
+  if(DESKTOP_PET_BUILD_TESTS)
+    # 只测设置读写与目录扫描, 不建窗口
+    add_executable(settings_tests "${DESKTOP_PET_PLATFORM_DIR}/tests/settings_tests.cpp"
+                                  "${DESKTOP_PET_PLATFORM_DIR}/settings.cpp")
+    target_include_directories(settings_tests PRIVATE "${CMAKE_SOURCE_DIR}/third_party")
+    target_compile_features(settings_tests PRIVATE cxx_std_20)
+    if(MSVC)
+      target_compile_options(settings_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+    endif()
+    target_link_libraries(settings_tests PRIVATE shell32 ole32)
+    add_test(NAME settings_tests COMMAND settings_tests)
+  endif()
 endif()

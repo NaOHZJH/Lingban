@@ -266,5 +266,5 @@ ctest --preset default
 - 验证：MSVC Debug 全量构建、CTest 5 组、配置占用失败/回滚/中断恢复、
   TOML 跨语言往返及无变化保存、动画配置不写素材目录。
   TOML 跨语言测试命令：
-  .venv\Scripts\python.exe src/platform/tests/test_settings_interop.py build/src/platform/settings_tests.exe。
+  .venv\Scripts\python.exe src/platform/tests/test_settings_interop.py build/settings_tests.exe。
   GUI 手动验收与正式只读安装环境验收仍属于后续阶段。
