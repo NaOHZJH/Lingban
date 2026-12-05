@@ -162,6 +162,8 @@ void SettingsWindow::buildControls()
 void SettingsWindow::load()
 {
     settings = ::load(paths);
+    if (!settings.loadError.empty())
+        MessageBoxW(window, settings.loadError.c_str(), L"配置读取失败", MB_ICONERROR);
     for (const auto &provider : providers())
         SendDlgItemMessageW(window, kProvider, CB_ADDSTRING, 0, (LPARAM)provider.name);
     selectProvider(settings.providerIndex(), true);
@@ -285,7 +287,11 @@ void SettingsWindow::save()
         MessageBoxW(window, error.c_str(), L"保存失败", MB_ICONERROR);
         return;
     }
-    settings = next;
+    settings = ::load(paths);
+    if (!settings.loadError.empty()) {
+        MessageBoxW(window, settings.loadError.c_str(), L"保存后读取失败", MB_ICONERROR);
+        return;
+    }
     DestroyWindow(window);
     if (onSaved) // 落盘后才重启子进程, 回调里不要再碰窗口
         onSaved(settings);

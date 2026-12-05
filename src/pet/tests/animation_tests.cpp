@@ -21,8 +21,14 @@ int main() {
     std::filesystem::create_directory(dir);
     { std::ofstream f(dir / "animation.conf"); f << "idle 320\n@steps 1e100\n@bake 1\n"; }
     Log logger;
-    Config config(logger, dir, {{"idle", 2}});
+    Config config(logger, dir, {{"idle", 2}}, dir / "user");
     check(config.frameMs("idle") == 320 && config.getSteps() == interpolation::maxSteps && config.getBake());
+    const auto empty = dir / "read-only-assets";
+    std::filesystem::create_directory(empty);
+    Config defaults(logger, empty, {{"idle", 2}}, dir / "user");
+    check(!std::filesystem::exists(empty / "animation.conf"));
+    check(defaults.frameMs("idle") == 1500);
+    check(std::filesystem::exists(dir / "user" / "animations"));
     std::filesystem::remove_all(dir);
     std::cerr << failures << " animation failures\n";
     return failures ? 1 : 0;
