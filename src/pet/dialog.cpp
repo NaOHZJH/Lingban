@@ -379,10 +379,12 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
     const int inputHeight = lineHeightPx + padPx * 2;
     const int bubbleWindowWidth = bubbleWidthPx + padPx * 2;
 
-    inputWindow = CreateWindowExW(WS_EX_TOPMOST, INPUT_CLASS, L"灵伴", WS_POPUP, 0, 0, inputWidth, inputHeight, nullptr,
+    // 任务栏/Alt+Tab 只收无主顶层窗口: 与桌宠窗口一样标成 tool window (见 graphic.cpp)
+    const DWORD dialogStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+    inputWindow = CreateWindowExW(dialogStyle, INPUT_CLASS, L"灵伴", WS_POPUP, 0, 0, inputWidth, inputHeight, nullptr,
                                   nullptr, instance, nullptr);
     // layered 必须在创建时就带上(本机实测显示后再加样式不生效)
-    bubbleWindow = CreateWindowExW(acrylic ? WS_EX_TOPMOST : (WS_EX_TOPMOST | WS_EX_LAYERED), BUBBLE_CLASS, L"灵伴",
+    bubbleWindow = CreateWindowExW(dialogStyle | (acrylic ? 0 : WS_EX_LAYERED), BUBBLE_CLASS, L"灵伴",
                                    WS_POPUP, 0, 0, bubbleWindowWidth, inputHeight, nullptr, nullptr, instance, nullptr);
     if (inputWindow == nullptr || bubbleWindow == nullptr)
     {

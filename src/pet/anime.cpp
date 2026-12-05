@@ -3,7 +3,17 @@
 #include <algorithm>
 #include <filesystem>
 
-Anime::Anime(Graphic &graphic, Log &logger, const std::string &directory)
+namespace
+{
+    // 日志是 UTF-8 文本: 宽路径转 UTF-8, 中文目录名才不会在日志里变乱码
+    std::string utf8(const std::filesystem::path &path)
+    {
+        const auto text = path.u8string();
+        return std::string(text.begin(), text.end());
+    }
+} // namespace
+
+Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directory)
 {
     std::error_code ec;
     for (const auto &entry : std::filesystem::directory_iterator(directory, ec))
@@ -23,7 +33,7 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::string &directory)
         std::vector<unsigned int> frames;
         for (const auto &file : files)
         {
-            unsigned int texture = graphic.loadTexture(file.string().c_str());
+            unsigned int texture = graphic.loadTexture(file);
             if (texture == 0)
             {
                 frames.clear(); // 缺帧的动作整段不用, 免得播到一半没贴图
@@ -36,12 +46,12 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::string &directory)
     }
     if (ec)
     {
-        logger.error("Anime", "Failed to read " + directory + ": " + ec.message());
+        logger.error("Anime", "Failed to read " + utf8(directory) + ": " + ec.message());
         return;
     }
     if (clips.empty())
     {
-        logger.error("Anime", "No frames under " + directory);
+        logger.error("Anime", "No frames under " + utf8(directory));
         return;
     }
 
@@ -75,7 +85,7 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::string &directory)
     std::string summary;
     for (const auto &clip : clips)
         summary += " " + clip.first + "=" + std::to_string(clip.second.size());
-    logger.info("Anime", directory + summary);
+    logger.info("Anime", utf8(directory) + summary);
     status = true;
 }
 

@@ -15,6 +15,15 @@ add_subdirectory("${CMAKE_SOURCE_DIR}/third_party/glfw"
 add_library(desktop_pet_glad STATIC "${CMAKE_SOURCE_DIR}/third_party/glad/src/glad.c")
 target_include_directories(desktop_pet_glad PUBLIC "${CMAKE_SOURCE_DIR}/third_party/glad/include")
 
+# 日志被 pet 与 platform 共用, 单独成库, platform 就不用反向编译 pet 的源文件
+add_library(desktop_pet_log STATIC log.cpp)
+target_link_libraries(desktop_pet_log PUBLIC shell32 ole32)
+target_include_directories(desktop_pet_log PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(desktop_pet_log PUBLIC cxx_std_20)
+if(MSVC)
+  target_compile_options(desktop_pet_log PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif()
+
 # 除 main 之外的桌宠模块，测试工具也直接复用它
 add_library(desktop_pet_pet_core STATIC
             anime.cpp
@@ -22,9 +31,7 @@ add_library(desktop_pet_pet_core STATIC
             config.cpp
             dialog.cpp
             graphic.cpp
-            interpolation.cpp
-            log.cpp
-            tray.cpp)
+            interpolation.cpp)
 target_include_directories(desktop_pet_pet_core
                            PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                   "${CMAKE_SOURCE_DIR}/third_party/stb/include")
@@ -35,7 +42,8 @@ if(MSVC)
 endif()
 target_link_libraries(
   desktop_pet_pet_core
-  PUBLIC glfw desktop_pet_glad desktop_pet::client_network Threads::Threads
+  PUBLIC glfw desktop_pet_glad desktop_pet::client_network desktop_pet_log
+         Threads::Threads
          opengl32 gdi32 user32 shell32 dwmapi winhttp ws2_32)
 
 # legacy_stdio_definitions 只有 MSVC 的 CRT 提供，MinGW GCC 没有
@@ -45,6 +53,7 @@ endif()
 
 add_executable(desktop_pet_pet pet.cpp)
 target_link_libraries(desktop_pet_pet PRIVATE desktop_pet_pet_core)
+desktop_pet_gui_app(desktop_pet_pet) # 无控制台窗口
 set_target_properties(desktop_pet_pet PROPERTIES OUTPUT_NAME pet
                      RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
 

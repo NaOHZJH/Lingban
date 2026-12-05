@@ -94,7 +94,7 @@ namespace
     }
 } // namespace
 
-Chat::Chat(Log &logger) : logger(logger)
+Chat::Chat(Log &logger, std::string session) : logger(logger), sessionId(std::move(session))
 {
     startScan();
 }

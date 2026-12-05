@@ -1,4 +1,6 @@
 #include "include/config.hpp"
+#include "include/user_paths.hpp"
+#include <cstdint>
 #include "include/interpolation.hpp"
 #include <cmath>
 #include <algorithm>
@@ -33,7 +35,8 @@ void writeDefault(Log& logger, const std::filesystem::path& path,
     file << "# Lingban Pet 生成的默认配置: 每行「动作名 每帧毫秒」, "
             "未列出的动作走默认\n";
     file << "# 默认: idle = 3000ms / 帧数, 其余 100ms/帧\n";
-    file << "@steps 3    # 每段关键帧之间插 3 张中间画(0 关闭)\n";
+    file << "@steps " << interpolation::defaultSteps
+         << "    # 每段关键帧之间插的中间画数(0 关闭); 交叉淡化会让帧间位移大的动作重影\n";
     file << "@bake 0     # 0=播放时混合相邻帧(零显存) 1=启动时烘焙成纹理(显存 "
             "x (steps+1))\n";
     for (const auto& action : actions)
@@ -102,21 +105,35 @@ void read(Log& logger, const std::filesystem::path& path, int& steps,
 }
 } // namespace
 
-Config::Config(Log& logger, const std::string& directory,
-               const std::vector<Action>& actions)
+Config::Config(Log& logger, const std::filesystem::path& directory,
+               const std::vector<Action>& actions, const std::filesystem::path& dataRoot)
     : steps(interpolation::defaultSteps)
 {
     for (const auto& action : actions) // 先算默认, 配置文件只需覆盖想改的动作
         durations[action.name] = defaultFrameMs(action.name, action.keys);
 
-    const std::filesystem::path path =
-        std::filesystem::path(directory) / FILE_NAME;
-    std::error_code ec;
-    if (std::filesystem::exists(path, ec) == false)
-        writeDefault(logger, path, actions, durations);
-
-    read(logger, path, steps, bake,
-         durations); // 读回刚生成的文件, 默认值只保留一份来源
+    // Bundled settings are read-only defaults. Per-asset overrides live in user data.
+    read(logger, directory / FILE_NAME, steps, bake, durations);
+    try {
+        const auto normalized = std::filesystem::weakly_canonical(directory).wstring();
+        std::uint64_t hash = 14695981039346656037ull;
+        for (wchar_t c : normalized) {
+            c = static_cast<wchar_t>(towlower(c));
+            hash ^= static_cast<std::uint16_t>(c);
+            hash *= 1099511628211ull;
+        }
+        const auto folder = (dataRoot.empty() ? userDataRoot() : dataRoot) / L"animations" / std::to_wstring(hash);
+        std::filesystem::create_directories(folder);
+        const auto path = folder / FILE_NAME;
+        if (!std::filesystem::exists(path)) {
+            if (std::filesystem::exists(directory / FILE_NAME))
+                std::filesystem::copy_file(directory / FILE_NAME, path);
+            else writeDefault(logger, path, actions, durations);
+        }
+        read(logger, path, steps, bake, durations);
+    } catch (...) {
+        logger.warning("Config", "User animation overrides unavailable; using bundled/default settings");
+    }
 }
 
 double Config::frameMs(const std::string& action) const

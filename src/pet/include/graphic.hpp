@@ -1,6 +1,7 @@
 #pragma once
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include <filesystem>
 #include "log.hpp"
 
 class Graphic
@@ -21,7 +22,7 @@ public:
     Graphic(const char *title, Log &logger);
     ~Graphic();
     void clear();
-    unsigned int loadTexture(const char *path);
+    unsigned int loadTexture(const std::filesystem::path &path); // 路径走宽字符, 支持中文素材目录
     void draw(unsigned int texture, unsigned int next = 0, float mix = 0.0f, bool flip = false);
     unsigned int blendTexture(unsigned int a, unsigned int b, float mix); // 预乘 alpha 线性混合, 烘焙中间帧用
     void swapBuffers();

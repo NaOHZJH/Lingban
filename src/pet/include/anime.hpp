@@ -3,6 +3,7 @@
 #include "graphic.hpp"
 #include "interpolation.hpp"
 #include <chrono>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -21,7 +22,7 @@ private:
     bool status = false;
 
 public:
-    Anime(Graphic &graphic, Log &logger, const std::string &directory);
+    Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directory);
     void play(const std::string &action); // 切换动作, 同一动作不重播
     unsigned int update();                // 按时间取当前帧贴图, 没有动作时返回 0
     unsigned int nextTexture() const { return sample.b; }
