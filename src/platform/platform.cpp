@@ -6,6 +6,7 @@
 #include <objbase.h>
 #include <winhttp.h>
 
+#include "../pet/include/host_message.hpp"
 #include "../pet/include/log.hpp"
 #include "process.hpp"
 #include "settings.hpp"
@@ -120,6 +121,23 @@ void stopService(Process &service, int servicePort, Log &logger)
     }
 }
 
+// 先让 pet 自己收尾(注册消息), 5 秒没退出才强杀; 设置保存与退出都走这里
+void stopPet(Process &pet, Log &logger)
+{
+    if (pet.running() == false)
+    {
+        pet.terminate(); // 已退出: 只关闭句柄
+        return;
+    }
+    // 投给全部顶层窗口: 对话框开着时先命中的可能是输入窗, 只认一个窗口会漏掉桌宠
+    postToWindows(pet.processId(), RegisterWindowMessageW(kShutdownMessage));
+    if (pet.wait(5000) == false)
+    {
+        logger.warning("Platform", "Pet did not exit within 5s; terminating");
+        pet.terminate();
+    }
+}
+
 // 服务程序按 打包产物 > 仓库 .venv > py 启动器 依次尝试; pet 自己扫 8000-8010, 晚启动也能接上
 // shortcut: 只认这三种位置, 换部署布局时要同步改这里
 bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir, int &servicePort)
@@ -201,13 +219,7 @@ int main()
     SettingsWindow window(logger, paths, assets, [&](const Settings &saved) {
         settings = saved;
         // 保存后按新配置重启: 服务只在启动时读配置, 桌宠形象也是启动参数
-        if (pet.running())
-        {
-            if (HWND handle = findWindow(pet.processId()))
-                PostMessageW(handle, WM_CLOSE, 0, 0);
-            if (pet.wait(5000) == false)
-                pet.terminate();
-        }
+        stopPet(pet, logger);
         stopService(service, servicePort, logger);
         startService(service, job, logger, dir, servicePort);
         startPet();
@@ -245,13 +257,7 @@ int main()
     }
 
     // 先给桌宠机会自己收尾, 再结束服务, Job 句柄兜底
-    if (pet.running())
-    {
-        if (HWND handle = findWindow(pet.processId()))
-            PostMessageW(handle, WM_CLOSE, 0, 0);
-        if (pet.wait(5000) == false)
-            pet.terminate();
-    }
+    stopPet(pet, logger);
     stopService(service, servicePort, logger);
     CoUninitialize();
     return 0;

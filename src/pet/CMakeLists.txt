@@ -52,6 +52,7 @@ endif()
 
 add_executable(desktop_pet_pet pet.cpp)
 target_link_libraries(desktop_pet_pet PRIVATE desktop_pet_pet_core)
+desktop_pet_gui_app(desktop_pet_pet) # 无控制台窗口
 set_target_properties(desktop_pet_pet PROPERTIES OUTPUT_NAME pet
                      RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
 

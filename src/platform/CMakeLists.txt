@@ -2,6 +2,7 @@
 set(DESKTOP_PET_THIRD_PARTY "${CMAKE_SOURCE_DIR}/third_party")
 
 add_executable(desktop_pet_platform platform.cpp process.cpp settings.cpp settings_window.cpp tray.cpp)
+desktop_pet_gui_app(desktop_pet_platform) # 无控制台窗口
 target_include_directories(desktop_pet_platform PRIVATE "${DESKTOP_PET_THIRD_PARTY}")
 target_compile_features(desktop_pet_platform PRIVATE cxx_std_20)
 if(MSVC)

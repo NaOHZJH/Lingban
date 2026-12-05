@@ -38,6 +38,22 @@ option(DESKTOP_PET_BUILD_PET "Build the GLFW desktop pet host" ON)
 option(DESKTOP_PET_BUILD_CLIENT "Build the C++ client libraries, CLI and tests" ON)
 option(DESKTOP_PET_BUILD_PLATFORM "Build the platform host (tray, settings, child processes)" ON)
 
+# 产品入口按 GUI 子系统链接: 直接运行时不再弹控制台窗口。入口函数仍是 main(),
+# 所以 MSVC/clang 要显式指定 mainCRTStartup; MinGW 的 -mwindows 自带 WinMain 包装。
+# 命令行工具与测试不调用这个函数, 保留控制台输出。
+function(desktop_pet_gui_app target)
+  if(MINGW)
+    target_link_options(${target} PRIVATE -mwindows)
+    return()
+  endif()
+  set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE) # clang: -Xlinker /subsystem:windows
+  if(MSVC)
+    target_link_options(${target} PRIVATE /ENTRY:mainCRTStartup)
+  else()
+    target_link_options(${target} PRIVATE -Xlinker /entry:mainCRTStartup)
+  endif()
+endfunction()
+
 if(DESKTOP_PET_BUILD_PET AND NOT DESKTOP_PET_BUILD_CLIENT)
   # pet 链接 client 的网络与控制器，关掉客户端就编不出 pet
   message(STATUS "pet needs the client library, enabling DESKTOP_PET_BUILD_CLIENT")

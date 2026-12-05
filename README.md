@@ -238,7 +238,7 @@ ctest --preset default
 
 `build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程都挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程。
 
-- 托盘右键菜单：`设置`、`退出`。退出时先给桌宠发 `WM_CLOSE`（等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
+- 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
 - 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后立即按新配置重启两个子进程。
 - 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前素材目录，`pets` 为添加过的目录，只登记路径、不复制）。
 - 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。

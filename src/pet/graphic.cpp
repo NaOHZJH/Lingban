@@ -12,11 +12,29 @@
 #endif
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#include "include/host_message.hpp"
 #include "include/shader.hpp"
 
 namespace
 {
     Log *errorLog = nullptr;
+
+    UINT shutdownMessage = 0;
+    WNDPROC windowProcOld = nullptr;
+    GLFWwindow *shutdownWindow = nullptr;
+
+    // 宿主(platform)用注册消息请求退出: 让主循环走正常收尾, 收敛到 Esc 同一条路径
+    LRESULT CALLBACK petWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+    {
+        if (msg != 0 && msg == shutdownMessage)
+        {
+            if (errorLog != nullptr)
+                errorLog->info("Graphic", "Shutdown requested by host");
+            glfwSetWindowShouldClose(shutdownWindow, GLFW_TRUE);
+            return 0;
+        }
+        return CallWindowProcW(windowProcOld, hwnd, msg, wparam, lparam); // 链回 GLFW 的窗口过程
+    }
 
     // 日志按 UTF-8 落盘: 中文素材目录名不乱码
     std::string utf8(const std::filesystem::path &path)
@@ -140,6 +158,11 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     ShowWindow(hwnd, SW_HIDE); // 夹一次隐藏/显示, 让 shell 立刻重算任务栏按钮
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (exStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    // 宿主关闭请求走注册消息: 子类化窗口过程, 收到后让主循环自然收尾
+    shutdownMessage = RegisterWindowMessageW(kShutdownMessage);
+    shutdownWindow = window;
+    if (shutdownMessage != 0)
+        windowProcOld = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)petWindowProc);
     glfwMakeContextCurrent(window);
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {

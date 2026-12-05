@@ -77,28 +77,24 @@ bool Job::assign(HANDLE process)
     return job != nullptr && process != nullptr && AssignProcessToJobObject(job, process) != FALSE;
 }
 
-HWND findWindow(unsigned long processId)
+void postToWindows(unsigned long processId, UINT message)
 {
     struct Search
     {
         unsigned long id;
-        HWND found;
-    } search{processId, nullptr};
+        UINT message;
+    } search{processId, message};
 
     EnumWindows(
         [](HWND window, LPARAM data) -> BOOL {
             auto *search = reinterpret_cast<Search *>(data);
             unsigned long id = 0;
             GetWindowThreadProcessId(window, &id);
-            if (id == search->id && IsWindowVisible(window))
-            {
-                search->found = window;
-                return FALSE; // 找到就停
-            }
-            return TRUE;
+            if (id == search->id)
+                PostMessageW(window, search->message, 0, 0); // 对话框窗口不认识该消息, 会自己忽略
+            return TRUE; // 不猜哪个是主窗口, 全部投一遍
         },
         (LPARAM)&search);
-    return search.found;
 }
 
 int freePort()
