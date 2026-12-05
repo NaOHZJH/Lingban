@@ -26,6 +26,10 @@ struct Settings
     std::filesystem::path pet;               // 当前素材目录(绝对路径)
     std::vector<std::filesystem::path> pets; // 用户添加过的目录
 
+    std::string configSnapshot;
+    std::string stateSnapshot;
+    std::wstring loadError;
+
     int providerIndex() const; // 匹配不上返回"自定义"项
 };
 
@@ -46,3 +50,5 @@ std::vector<std::filesystem::path> petDirectories(const std::filesystem::path &a
 
 std::string toUtf8(const std::wstring &text);
 std::wstring toWide(const std::string &text);
+
+bool serviceSettingsChanged(const Settings& before, const Settings& after);

@@ -3,14 +3,25 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#define NOMINMAX
+#include <windows.h>
+#include <chrono>
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 2) {
+        const std::filesystem::path root = argv[1];
+        SettingsPaths paths{root, root / "config.toml", root / "platform.json"};
+        auto settings = load(paths);
+        settings.model = "changed";
+        std::wstring error;
+        return save(paths, settings, error) ? 0 : 1;
+    }
     using namespace std::filesystem;
     int failures = 0;
     const auto check = [&failures](bool ok) { if (!ok) ++failures; };
 
-    const path root = temp_directory_path() / L"lingban-settings-tests";
+    const path root = temp_directory_path() / (L"lingban-settings-tests-" + std::to_wstring(GetCurrentProcessId()));
     std::error_code ec;
     remove_all(root, ec);
     create_directories(root, ec);
@@ -61,6 +72,52 @@ int main()
     check(load(paths).baseUrl == settings.baseUrl);
     const SettingsPaths missing{root / L"none", root / L"none" / L"config.toml", root / L"none" / L"platform.json"};
     check(load(missing).logLevel == "INFO" && load(missing).apiKey.empty());
+
+
+    // Preserve fields and understand legal TOML that the former line parser corrupted.
+    { std::ofstream f(paths.config); f << "[model]\nbase_url = 'https://example.invalid/v1'\n"
+        "model = \"\\u4F60\\u597D\" # comment\napi_key = 'test'\ntimeout_seconds = 12.5\n"
+        "context_window = 16384\nmax_output_tokens = 2048\n[logging]\nlevel = 'INFO'\n"; }
+    auto original = load(paths);
+    check(original.loadError.empty() && original.model == "\xE4\xBD\xA0\xE5\xA5\xBD");
+    auto changed = original;
+    changed.model = "updated";
+    check(save(paths, changed, error));
+    auto saved = load(paths);
+    check(saved.configSnapshot.find("16384") != std::string::npos);
+    check(saved.configSnapshot.find("2048") != std::string::npos);
+    check(saved.configSnapshot.find("12.5") != std::string::npos);
+    check(serviceSettingsChanged(original, saved));
+    check(!serviceSettingsChanged(saved, saved));
+    auto petOnly = saved; petOnly.pet = root / "other";
+    check(!serviceSettingsChanged(saved, petOnly));
+    check(!save(paths, original, error)); // stale editor must not overwrite current settings
+    const auto beforeFailure = load(paths);
+    HANDLE locked = CreateFileW(paths.state.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(locked != INVALID_HANDLE_VALUE);
+    auto failed = beforeFailure; failed.model = "must-not-commit";
+    check(!save(paths, failed, error));
+    CloseHandle(locked);
+    auto recovered = load(paths);
+    check(recovered.loadError.empty());
+    check(recovered.configSnapshot == beforeFailure.configSnapshot);
+    check(recovered.stateSnapshot == beforeFailure.stateSnapshot);
+    check(!exists(root / "state" / "settings.pending"));
+    // Simulate termination between replacements.
+    { std::ofstream f(paths.root / "config.rollback", std::ios::binary); f << recovered.configSnapshot; }
+    { std::ofstream f(paths.root / "state.rollback", std::ios::binary); f << recovered.stateSnapshot; }
+    { std::ofstream f(paths.root / "settings.pending"); f << R"({"config":true,"state":true})"; }
+    { std::ofstream f(paths.config); f << "partial = true\n"; }
+    auto afterCrash = load(paths);
+    check(afterCrash.loadError.empty() && afterCrash.configSnapshot == recovered.configSnapshot);
+    check(!exists(paths.root / "config.rollback"));
+    { std::ofstream f(paths.config); f << "[model\n"; }
+    auto invalid = load(paths);
+    check(!invalid.loadError.empty());
+    check(!save(paths, invalid, error));
+    { std::ifstream f(paths.config); std::string text((std::istreambuf_iterator<char>(f)), {});
+      check(text == "[model\n"); }
 
     remove_all(root, ec);
     std::cerr << failures << " settings failures\n";

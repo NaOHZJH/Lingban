@@ -110,6 +110,11 @@ int main()
     int args = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &args);
     std::filesystem::path directory = args > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(L"default");
+    std::string session;
+    if (args > 2) {
+        const std::wstring value = argv[2];
+        session.assign(value.begin(), value.end());
+    }
     LocalFree(argv);
     std::error_code error;
     if (std::filesystem::is_directory(directory, error) == false)
@@ -129,7 +134,7 @@ int main()
 
     GLFWwindow *window = graphic.getWindow();
     const int side = graphic.getSize();
-    Chat chat(logger); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
+    Chat chat(logger, session); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
     Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
     if (dialog.getStatus() == false)
     {

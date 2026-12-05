@@ -197,6 +197,7 @@ int main()
     int servicePort = 0;
     Settings settings = load(paths);
 
+    const std::wstring session = L"platform_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
     const auto startPet = [&] {
         std::filesystem::path target = settings.pet;
         if (isPetDirectory(target) == false)
@@ -209,7 +210,7 @@ int main()
             logger.error("Platform", "No pet assets under " + assets.string());
             return;
         }
-        if (pet.start(quoted(dir / L"pet.exe") + L" " + quoted(target), dir))
+        if (pet.start(quoted(dir / L"pet.exe") + L" " + quoted(target) + L" " + session, dir))
             job.assign(pet.native());
         else
             logger.error("Platform", "Failed to start pet.exe: " + std::to_string(GetLastError()));
@@ -217,12 +218,19 @@ int main()
 
     bool quit = false;
     SettingsWindow window(logger, paths, assets, [&](const Settings &saved) {
+        const bool restartService = serviceSettingsChanged(settings, saved);
+        const bool restartPet = settings.pet.lexically_normal() != saved.pet.lexically_normal();
         settings = saved;
-        // 保存后按新配置重启: 服务只在启动时读配置, 桌宠形象也是启动参数
-        stopPet(pet, logger);
-        stopService(service, servicePort, logger);
-        startService(service, job, logger, dir, servicePort);
-        startPet();
+        // 只重启受影响的部分: 换形象不打断 AI 会话
+        if (restartPet)
+            stopPet(pet, logger);
+        if (restartService)
+        {
+            stopService(service, servicePort, logger);
+            startService(service, job, logger, dir, servicePort);
+        }
+        if (restartPet)
+            startPet();
     });
 
     Tray tray(logger, [&] { window.open(); }, [&] { quit = true; });

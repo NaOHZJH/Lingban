@@ -1,4 +1,5 @@
 #include "include/log.hpp"
+#include "include/user_paths.hpp"
 #include <iostream>
 #include <filesystem>
 #include <chrono>
@@ -16,7 +17,7 @@ Log::Log()
             fileName = std::format("LBPET_{:%Y%m%d}_.log", local);
         }
         catch (const std::exception&) {} // Missing timezone data: use UTC.
-        const std::filesystem::path logDirectory = "logs/";
+        const std::filesystem::path logDirectory = userDataRoot() / L"logs";
         std::error_code ec;
         std::filesystem::create_directories(logDirectory, ec);
         if (!ec)

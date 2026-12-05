@@ -17,6 +17,7 @@ target_include_directories(desktop_pet_glad PUBLIC "${CMAKE_SOURCE_DIR}/third_pa
 
 # 日志被 pet 与 platform 共用, 单独成库, platform 就不用反向编译 pet 的源文件
 add_library(desktop_pet_log STATIC log.cpp)
+target_link_libraries(desktop_pet_log PUBLIC shell32 ole32)
 target_include_directories(desktop_pet_log PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(desktop_pet_log PUBLIC cxx_std_20)
 if(MSVC)

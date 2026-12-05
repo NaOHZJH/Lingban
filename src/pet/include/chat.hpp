@@ -40,7 +40,7 @@ class Chat
     };
     using Handler = std::function<void(const Event &)>;
 
-    explicit Chat(Log &logger);
+    explicit Chat(Log &logger, std::string session = {});
     ~Chat();
     Chat(const Chat &) = delete;
     Chat &operator=(const Chat &) = delete;

@@ -1,4 +1,6 @@
 #include "include/config.hpp"
+#include "include/user_paths.hpp"
+#include <cstdint>
 #include "include/interpolation.hpp"
 #include <cmath>
 #include <algorithm>
@@ -104,19 +106,34 @@ void read(Log& logger, const std::filesystem::path& path, int& steps,
 } // namespace
 
 Config::Config(Log& logger, const std::filesystem::path& directory,
-               const std::vector<Action>& actions)
+               const std::vector<Action>& actions, const std::filesystem::path& dataRoot)
     : steps(interpolation::defaultSteps)
 {
     for (const auto& action : actions) // 先算默认, 配置文件只需覆盖想改的动作
         durations[action.name] = defaultFrameMs(action.name, action.keys);
 
-    const std::filesystem::path path = directory / FILE_NAME;
-    std::error_code ec;
-    if (std::filesystem::exists(path, ec) == false)
-        writeDefault(logger, path, actions, durations);
-
-    read(logger, path, steps, bake,
-         durations); // 读回刚生成的文件, 默认值只保留一份来源
+    // Bundled settings are read-only defaults. Per-asset overrides live in user data.
+    read(logger, directory / FILE_NAME, steps, bake, durations);
+    try {
+        const auto normalized = std::filesystem::weakly_canonical(directory).wstring();
+        std::uint64_t hash = 14695981039346656037ull;
+        for (wchar_t c : normalized) {
+            c = static_cast<wchar_t>(towlower(c));
+            hash ^= static_cast<std::uint16_t>(c);
+            hash *= 1099511628211ull;
+        }
+        const auto folder = (dataRoot.empty() ? userDataRoot() : dataRoot) / L"animations" / std::to_wstring(hash);
+        std::filesystem::create_directories(folder);
+        const auto path = folder / FILE_NAME;
+        if (!std::filesystem::exists(path)) {
+            if (std::filesystem::exists(directory / FILE_NAME))
+                std::filesystem::copy_file(directory / FILE_NAME, path);
+            else writeDefault(logger, path, actions, durations);
+        }
+        read(logger, path, steps, bake, durations);
+    } catch (...) {
+        logger.warning("Config", "User animation overrides unavailable; using bundled/default settings");
+    }
 }
 
 double Config::frameMs(const std::string& action) const

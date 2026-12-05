@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// 每个素材目录的 animation.conf: 缺失时按默认规则生成一份, 已有的绝不覆盖
+// 素材 animation.conf 为只读默认值；可写覆盖保存到用户数据目录。
 class Config
 {
   private:
@@ -24,7 +24,8 @@ class Config
     };
 
     Config(Log& logger, const std::filesystem::path& directory,
-           const std::vector<Action>& actions);
+           const std::vector<Action>& actions,
+           const std::filesystem::path& dataRoot = {});
 
     double frameMs(const std::string& action) const; // 构造期已算好
     int getSteps() const { return steps; }
