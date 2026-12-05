@@ -23,6 +23,10 @@ int main() {
     Log logger;
     Config config(logger, dir, {{"idle", 2}});
     check(config.frameMs("idle") == 320 && config.getSteps() == interpolation::maxSteps && config.getBake());
+    const auto fresh = dir / "fresh"; // 没有配置: 生成的默认必须不插帧, 免得逐帧素材一上来就重影
+    std::filesystem::create_directory(fresh);
+    Config defaults(logger, fresh, {{"idle", 2}});
+    check(defaults.getSteps() == interpolation::defaultSteps && defaults.getBake() == false);
     std::filesystem::remove_all(dir);
     std::cerr << failures << " animation failures\n";
     return failures ? 1 : 0;

@@ -33,7 +33,8 @@ void writeDefault(Log& logger, const std::filesystem::path& path,
     file << "# Lingban Pet 生成的默认配置: 每行「动作名 每帧毫秒」, "
             "未列出的动作走默认\n";
     file << "# 默认: idle = 3000ms / 帧数, 其余 100ms/帧\n";
-    file << "@steps 3    # 每段关键帧之间插 3 张中间画(0 关闭)\n";
+    file << "@steps " << interpolation::defaultSteps
+         << "    # 每段关键帧之间插的中间画数(0 关闭); 交叉淡化会让帧间位移大的动作重影\n";
     file << "@bake 0     # 0=播放时混合相邻帧(零显存) 1=启动时烘焙成纹理(显存 "
             "x (steps+1))\n";
     for (const auto& action : actions)

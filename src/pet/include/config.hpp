@@ -13,7 +13,7 @@ class Config
   private:
     std::map<std::string, double> durations; // 每个动作的每帧毫秒
 
-    int steps = 3; // 实时插值每段中间画数, 与 interpolation::defaultSteps 一致
+    int steps = 0; // 实时插值每段中间画数, 与 interpolation::defaultSteps 一致
     bool bake = false; // 启动时是否烘焙成中间帧纹理
 
   public:
