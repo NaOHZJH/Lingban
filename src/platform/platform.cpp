@@ -40,6 +40,14 @@ int main()
     Process pet;
     int servicePort = 0;
     Settings settings = load(paths);
+    if (migrateLegacyDeepSeek(settings))
+    {
+        std::wstring error;
+        if (save(paths, settings, error))
+            logger.info("Platform", "DeepSeek settings migrated to current defaults");
+        else
+            logger.warning("Platform", "DeepSeek settings migration failed; keeping current config");
+    }
 
     const std::wstring session = L"platform_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
     const auto startPet = [&] {

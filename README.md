@@ -170,7 +170,7 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 .\.venv\Scripts\python.exe tools\mock_client.py --url ws://127.0.0.1:8000/ws --text "讲个长故事" --cancel-after 0.05
 ```
 
-模拟客户端依赖开发依赖 `websockets`，运行前先执行 `pip install -e ".[dev]"`。默认服务通过 OpenAI 兼容接口调用真实模型；使用 `--mock` 启动时改用内置 MockLLM，回复按固定规则生成。
+模拟客户端依赖 `websockets`（已是运行时依赖），运行前先执行 `pip install -e .`。默认服务通过 OpenAI 兼容接口调用真实模型；使用 `--mock` 启动时改用内置 MockLLM，回复按固定规则生成。
 
 ## 测试
 
@@ -214,7 +214,7 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 | 端口已被占用 | 更换空闲端口，并同步修改健康检查地址 |
 | 健康检查连接失败 | 检查服务终端是否已退出或报错，确认访问端口与启动参数一致 |
 | WebSocket 连接失败 | 确认服务已启动、URL 端口与 `--port` 一致、路径为 `/ws` |
-| 模拟客户端提示缺少 websockets | 安装开发依赖：`-m pip install -e ".[dev]"` |
+| 模拟客户端提示缺少 websockets | 重新安装运行时依赖：`-m pip install -e .` |
 | 回复内容不像真实模型 | 确认未使用 `--mock`，且配置的模型地址、模型名和密钥正确 |
 | 修改源码后行为未变化 | 当前不自动重载，停止服务后重新启动 |
 
@@ -239,6 +239,13 @@ src/ai_service/
   protocol/errors.py       # 错误码
   protocol/models.py       # 协议解析与帧构造
   resources/persona/default.md
+
+packaging/
+  entry.py                 # 打包入口（PyInstaller / Nuitka 共用）
+  ai_service.spec          # PyInstaller 配置
+  build_ai_service_pyinstaller.ps1
+  build_ai_service_nuitka.ps1
+
 tools/
   mock_client.py           # 开发用模拟客户端
 tests/
@@ -258,9 +265,9 @@ AGENTS.md                  # 项目执行约定
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、上下文预算、文件日志/请求记录、情绪输出与人格运行时切换（HTTP 控制面，服务重启后恢复内置人格）；不包含持久化存储、PyInstaller 打包和客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、上下文预算、文件日志/请求记录、情绪输出、人格运行时切换（HTTP 控制面，服务重启后恢复内置人格）与 PyInstaller onedir 打包；不包含持久化存储和客户端安装包集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。上下文预算已实现：按 token 估算裁剪历史并预留输出上限（见「上下文预算」）；启发式压缩与滚动摘要留待后续。后续按持久化、打包与客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端启动；当前尚无打包产物或集成启动命令。
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。上下文预算已实现：按 token 估算裁剪历史并预留输出上限（见「上下文预算」）；启发式压缩与滚动摘要留待后续。PyInstaller onedir 打包已实现（见「后端打包」），由 platform 优先启动产物；持久化存储仍留待后续。
 
 ## 相关文档
 
@@ -291,9 +298,9 @@ AGENTS.md                  # 项目执行约定
 日志和数据目录自动创建并检查可写性；配置对象的 repr 与校验错误不输出密钥。
 
 当前健康检查表示配置、人格资源、目录和会话存储初始化完成，不验证真实模型服务可用性。
-日志同时输出到终端与 `logs/` 文件（`ai_service.log` 应用事件 + `requests.jsonl` 请求记录，详见「日志与请求记录」）；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
+日志同时输出到终端与 `logs/` 文件（`ai_service.log` 应用事件 + `requests.jsonl` 请求记录，详见「日志与请求记录」）；会话仅保存在内存，重启清空。
 真实模型通过配置的 `base_url`、`model`、`api_key` 接入，`--mock` 可切换到内置模拟模型；`base_url` 指向任意 OpenAI 兼容端点（DeepSeek、OpenAI、本地 vLLM/Ollama 等）。
-只读资源路径定位到包内 resources，人格资源已放入；PyInstaller 打包验收尚未进行。
+只读资源路径定位到包内 resources，人格资源随 PyInstaller 产物分发；打包方式见「后端打包」。
 
 ## C++ 客户端对接
 
@@ -304,10 +311,10 @@ AGENTS.md                  # 项目执行约定
 `src/pet` 已接入（2026-12-02）：顶层 CMake 工程同时构建客户端通信库与桌宠宿主；pet 链接 `desktop_pet::client_network`，不再单独编译通信源码。构建系统为 CMake + Ninja，编译器按 **Clang > MSVC(cl) > MinGW GCC** 自动选择（显式 `-DCMAKE_C_COMPILER/-DCMAKE_CXX_COMPILER` 或 `CC`/`CXX` 环境变量优先）。双击桌宠后在气泡输入，回复以流式片段写入气泡；连接由客户端后台扫描 `127.0.0.1:8000-8010` 自动发现（判据是 WebSocket 握手成功），后端晚启动或重启后会重新扫描，并按原 `session_id` 续接内存历史。
 
 ```powershell
-cmake --preset default        # Release；默认构建
+cmake --preset default        # Release；另有 debug / release / clang / msvc / gcc
 cmake --build --preset default
 
-# 测试与自检只在 Debug 生成
+# 测试与自检只在 Debug 生成（额外产出 build/chat_check.exe）
 cmake --preset debug
 cmake --build --preset debug
 ctest --preset debug
@@ -320,7 +327,7 @@ Release 产物为 `build/pet.exe` 与统一入口 `build/platform.exe`；Debug �
 `build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程都挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程。
 
 - 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
-- 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
+- 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商 DeepSeek / 自定义、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
 - 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前角色目录，`pets` 为添加过的目录，只登记路径、不复制）。
 - 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
 - `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
@@ -397,6 +404,28 @@ animation = idle
 ```
 
 完整示例见 [docs/behavior.conf.example](docs/behavior.conf.example)；`build/assets/default` 与 `build/assets/fish` 已放本地示例。
+
+## 后端打包（PyInstaller / Nuitka 双轨，2026-12-06）
+
+两套打包脚本共用 `packaging/entry.py`，都输出到当前 CMake 构建目录的 `ai_service/`，与 `platform.exe` 同级；platform 启动时优先使用 `<platform.exe 目录>\ai_service\ai_service.exe`。目录模式（PyInstaller onedir / Nuitka standalone），部署时整个 `ai_service/` 一起分发。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[packaging]"
+
+# PyInstaller
+.\packaging\build_ai_service_pyinstaller.ps1
+cmake --build build --target ai_service_package_pyinstaller
+
+# Nuitka（首次编译较慢；本机默认走 MSVC）
+.\packaging\build_ai_service_nuitka.ps1 -Compiler msvc
+cmake --build build --target ai_service_package_nuitka
+```
+
+- 两个脚本默认 `-Python <repo>\.venv\Scripts\python.exe`；所有 pip 安装与编译都使用项目 `.venv`，不碰系统 Python。
+- 两个脚本都支持 `-BuildDir`、`-OutputDir`；默认输出同一目录，后跑覆盖前一个，需要对比时用 `-OutputDir` 分开。
+- 旧 CMake 目标名 `ai_service_package` 保留为 **PyInstaller** 兼容别名；新命令请用两个明确目标。
+- 产物：`build/ai_service/ai_service.exe` + 依赖目录；`cmake --build build --target clean` 会清理产物与两种工作目录。
+- 冒烟验证：`build\ai_service\ai_service.exe --port 8000 --mock --config <绝对路径> --data-dir <绝对路径>`，检查 `/health`、WebSocket 流式回复、`/shutdown` 与人格资源加载。
 
 ## 平台配置保护（2026-12-05）
 

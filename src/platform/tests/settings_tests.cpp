@@ -28,10 +28,42 @@ int main(int argc, char** argv)
 
     // 提供商映射: 已知地址落到对应下拉项, 未知地址落到"自定义"
     Settings settings;
+    settings.baseUrl = "https://api.deepseek.com";
+    check(settings.providerIndex() == 0);
     settings.baseUrl = "https://api.deepseek.com/v1";
+    check(settings.providerIndex() == 0); // 旧地址仍识别为 DeepSeek
+    settings.baseUrl = "https://api.deepseek.com/v1/";
     check(settings.providerIndex() == 0);
     settings.baseUrl = "https://example.invalid/v1";
     check(settings.providerIndex() == (int)providers().size() - 1);
+
+    // 设置页只保留 DeepSeek 与自定义; DeepSeek 预设官方模型 ID
+    check(providers().size() == 2);
+    check(std::string(providers().front().baseUrl) == "https://api.deepseek.com");
+    check(std::string(providers().front().models) == "deepseek-flash\ndeepseek-v4-pro");
+    check(std::wstring(providers().back().name) == L"自定义");
+    settings.baseUrl.clear();
+    check(settings.providerIndex() == 0); // 新配置默认 DeepSeek
+    settings.baseUrl = "https://api.openai.com/v1";
+    check(settings.providerIndex() == (int)providers().size() - 1); // 旧配置落到自定义, 地址仍可编辑
+
+    // 旧 DeepSeek 地址/模型迁移: 规范地址并映射已退役模型
+    {
+        Settings legacy;
+        legacy.baseUrl = "https://api.deepseek.com/v1/";
+        legacy.model = "deepseek-chat";
+        check(migrateLegacyDeepSeek(legacy));
+        check(legacy.baseUrl == "https://api.deepseek.com" && legacy.model == "deepseek-flash");
+
+        legacy.model = "deepseek-reasoner";
+        check(migrateLegacyDeepSeek(legacy) && legacy.model == "deepseek-v4-pro");
+        check(migrateLegacyDeepSeek(legacy) == false); // 已是当前值
+
+        Settings custom;
+        custom.baseUrl = "https://example.invalid/v1";
+        custom.model = "deepseek-chat";
+        check(migrateLegacyDeepSeek(custom) == false && custom.model == "deepseek-chat");
+    }
 
     // 落盘往返: 引号/反斜杠/中文路径都要原样读回
     const path pet = root / L"pets" / L"小猫";
@@ -40,7 +72,7 @@ int main(int argc, char** argv)
 
     const SettingsPaths paths{root / L"state", root / L"state" / L"config.toml",
                               root / L"state" / L"platform.json"};
-    settings.baseUrl = "https://api.deepseek.com/v1";
+    settings.baseUrl = "https://api.deepseek.com";
     settings.model = "m\"x\\y";
     settings.apiKey = "sk-test";
     settings.logLevel = "DEBUG";

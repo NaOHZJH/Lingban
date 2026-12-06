@@ -170,12 +170,19 @@ void SettingsWindow::buildControls()
 void SettingsWindow::load()
 {
     settings = ::load(paths);
+    migrateLegacyDeepSeek(settings); // 旧 DeepSeek 地址/模型在界面上直接显示为当前默认，保存后再落盘
     if (!settings.loadError.empty())
         MessageBoxW(window, settings.loadError.c_str(), L"配置读取失败", MB_ICONERROR);
     for (const auto &provider : providers())
         SendDlgItemMessageW(window, kProvider, CB_ADDSTRING, 0, (LPARAM)provider.name);
     selectProvider(settings.providerIndex(), true);
     setText(kModel, toWide(settings.model));
+    if (settings.model.empty()) // 新配置默认第一个预设模型, 免得打开设置就是空模型
+    {
+        wchar_t first[128] = L"";
+        if (SendDlgItemMessageW(window, kModel, CB_GETLBTEXT, 0, (LPARAM)first) != CB_ERR)
+            setText(kModel, first);
+    }
     setText(kKey, toWide(settings.apiKey));
     if (settings.baseUrl.empty() == false)
         setText(kBaseUrl, toWide(settings.baseUrl));

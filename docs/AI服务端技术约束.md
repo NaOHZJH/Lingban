@@ -17,7 +17,7 @@
 | 正式应用启动方式 | Python 后端进程由 C++ 客户端作为独立子进程启动并管理，服务端随客户端同时启动 |
 | 开发调试启动方式 | 允许通过命令行直接调用 Python 启动服务，不依赖客户端进程管理 |
 | 模拟客户端 | 仅作为开发调试与验收工具，不作为交付产物，不打入正式安装包 |
-| 后端打包工具 | 使用 PyInstaller |
+| 后端打包工具 | PyInstaller 与 Nuitka 双轨（各自独立脚本，产物目录一致） |
 | 后端产物形式 | 使用目录模式（onedir），交付完整可执行程序、运行库、依赖与只读资源 |
 | 配置位置 | 配置文件保存在本机用户数据目录，与程序安装目录分离 |
 | 运行数据位置 | 日志与持久化数据放在用户数据目录；程序及只读资源随安装包分发 |
@@ -31,7 +31,7 @@
 | 事项 | 待明确内容 |
 | --- | --- |
 | WebSocket 接入细节 | C++ 通信模块直连 Python WebSocket 已确认；监听地址、端口分配与发现、连接鉴权待确认 |
-| 后端集成细节 | PyInstaller onedir 已确认；产物命名及 C++ 客户端安装后的依赖布局待约定；目标架构在正式开发打包与分发模块时再确认 |
+| 后端集成细节 | PyInstaller / Nuitka onedir 已确认；产物命名及 C++ 客户端安装后的依赖布局待约定；目标架构在正式开发打包与分发模块时再确认 |
 | 生命周期协调 | 客户端负责拉起与管理服务；具体启动参数、就绪通知、退出超时及清理机制待确定 |
 | 配置规范 | 已于 2026-11-29 确认，见下文确认记录；新增配置字段仍需确认 |
 | 流式输出与取消 | 协议语义已于 2026-11-29 确认；具体实现与上游取消能力待落实 |
@@ -40,7 +40,7 @@
 
 ## 客户端与服务端协作流程
 
-以下流程规定双方协作职责。客户端与 Python 后端的业务通信已确定使用 WebSocket，用户输入、流式回复、情绪、取消及完成或错误事件均通过该连接传递。C++ 客户端作为父进程启动以 PyInstaller onedir 模式打包的 Python 后端；启动时读取本机用户数据目录中的配置。
+以下流程规定双方协作职责。客户端与 Python 后端的业务通信已确定使用 WebSocket，用户输入、流式回复、情绪、取消及完成或错误事件均通过该连接传递。C++ 客户端作为父进程启动以 onedir 模式打包的 Python 后端（PyInstaller / Nuitka 双轨）；启动时读取本机用户数据目录中的配置。
 
 | 步骤 | 客户端职责 | Python 后端职责 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@
 | 核心业务 | Python 配置加载、模型调用、会话、上下文及后续记忆能力 | C++ + GLFW 桌面宿主、窗口、角色渲染和用户交互 |
 | 通信接口 | 后端消息处理、流式输出、情绪意图、取消和错误返回 | 连接建立、消息发送、回复接收与展示 |
 | 进程生命周期 | 启动入口、就绪与失败通知、正常关闭处理 | 通过进程管理模块拉起后端、等待就绪、进程管理和退出协调 |
-| 交付与集成 | 完整 PyInstaller onedir 产物、构建配置、依赖与启动说明、无密钥配置示例、接口文档和测试方法 | 将完整产物集成到 C++ 客户端安装包，保留依赖布局，配置后端进程启动并完成安装后的连接与打包验证 |
+| 交付与集成 | 完整 onedir 产物（PyInstaller / Nuitka）、构建配置、依赖与启动说明、无密钥配置示例、接口文档和测试方法 | 将完整产物集成到 C++ 客户端安装包，保留依赖布局，配置后端进程启动并完成安装后的连接与打包验证 |
 | 联调 | 使用仅供开发的模拟客户端验证后端，并协助定位服务端问题；模拟客户端不纳入交付产物 | 验证真实客户端调用、交互展示与生命周期集成 |
 
 上表按组件划分职责，不代表由不同人员分别实现。用户负责 Python AI 服务及客户端中的 C++ 网络通信模块，包括连接、消息编解码、请求状态和双端联调；界面展示与角色渲染仍由客户端相应模块负责。进程管理模块的实现分工与平台 API 在集成阶段约定。网络通信直接使用 Windows 原生 WinHTTP WebSocket（2026-12-01 起，取代 Boost.Asio + Boost.Beast），不再采用 Rust 转发层。
@@ -188,3 +188,32 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 - 角色卡非法、服务不支持 `/persona`、或服务返回 `400/413/422` 时，pet 不建立对话并在气泡提示；`503/409` 或网络错误退避重试，连续失败后提示。
 - 人格仍只在服务进程内有效；服务重启后恢复 default.md，pet 重连时自动重新预置。
 - 修改 default.md 后需重新构建 pet（CMake 重新生成默认卡）；旧服务进程仍在运行时需重启服务。修改 persona.md 后需重启 pet 生效，当前不做热重载。
+
+## 2026-12-06 设置页提供商收敛确认
+
+用户确认 platform 设置页的 AI 服务仅保留 DeepSeek 与自定义两个预设；后端 ai-service 继续按 OpenAI 兼容接口解析（`AsyncOpenAI` + `base_url/model/api_key`），不引入 provider 字段、后端白名单或按提供商分支。
+
+- DeepSeek 预设：`base_url = "https://api.deepseek.com"`（官方 OpenAI 格式地址；旧配置的 `/v1` 与尾斜杠仍识别为 DeepSeek 并规范化为该地址），模型 `deepseek-flash`、`deepseek-v4-pro`。这是官方 API 的 model ID；`DeepSeek-V4.1-Flash-1017` 是模型版本名，不能作为 `model` 传参，`deepseek-v4-flash` 已退役。
+- 空 `base_url` 的配置默认选中 DeepSeek；旧 OpenAI / Ollama 地址落到“自定义”，地址保持可编辑。模型下拉保持可编辑，预设只是候选项。
+- 这两个模型默认开启 thinking（effort=high），思维链在 `reasoning_content`、正文在 `content`。本次不改后端请求参数、不发送 `thinking` 字段；“自定义”仍可指向任意 OpenAI 兼容端点。
+- 若真实调用出现首字延迟过长、或 `max_output_tokens` 被思维链占满导致正文为空，再单独确认是否增加 thinking 开关（配置项或按 base_url 附加 `extra_body`）。
+
+## 2026-12-06 后端打包实现确认
+
+- 使用 PyInstaller onedir 打包 `ai_service`，产物固定为 `<CMake 构建目录>/ai_service/ai_service.exe`（目录模式），与 `platform.exe` 同级；platform 既有的 `<platform.exe 目录>\ai_service\ai_service.exe` 查找逻辑不变。
+- 入口为 `packaging/entry.py`（保持 `ai_service` 包上下文并转发 `__main__.main`）；spec 把 `src/ai_service/resources` 放到 `ai_service/resources`，并收集 `uvicorn` / `openai` / `websockets` 子模块与 `anyio._backends._asyncio`；`ai_service.tests`、`ai_service.tools` 不打包。
+- 采用 console 构建；platform 以 `CREATE_NO_WINDOW` 拉起，不弹控制台窗口。入口在标准流为 `None` 时兜底到 `os.devnull`，保证无控制台启动时 uvicorn 日志不报错。
+- `websockets` 调整为运行时依赖（uvicorn WebSocket 必需）；PyInstaller 放在 `packaging` extra，不进入运行时依赖。
+- CMake 提供显式目标 `ai_service_package`（`DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE`，默认 ON），不参与默认构建；产物登记到 `ADDITIONAL_CLEAN_FILES`。缺少 `.venv/Scripts/python.exe` 时跳过该目标。
+- 验证：PyInstaller 6.22.3 + Python 3.13（Windows Store 版）构建成功；`--mock` 下 `/health`、WebSocket 流式回复（含 `emotion`/`done`）、`/shutdown`、人格资源加载与 `logs/` 落盘正常；非 mock 配置可正常构造 `AsyncOpenAI`（未发真实请求）。
+
+## 2026-12-06 打包工具双轨确认
+
+用户确认保留 PyInstaller 与 Nuitka 两套打包路径，各自独立脚本，共用 `packaging/entry.py`，产物都输出到 `<CMake 构建目录>/ai_service/ai_service.exe`，platform 查找逻辑不变。
+
+- 脚本：`packaging/build_ai_service_pyinstaller.ps1`、`packaging/build_ai_service_nuitka.ps1`；默认使用项目 `.venv/Scripts/python.exe`，所有 pip 安装与编译不碰系统 Python。
+- 两者都支持 `-Python`、`-BuildDir`、`-OutputDir`；默认同一输出目录，后跑覆盖前跑。
+- Nuitka 采用 `--standalone`，默认 `-Compiler auto`（本机使用 MSVC，可切 `mingw64`）；构建后把 `*.dist` 重命名到目标目录。
+- CMake 提供 `ai_service_package_pyinstaller`、`ai_service_package_nuitka`；旧目标名 `ai_service_package` 作为 PyInstaller 兼容别名，目标均不参与默认构建。
+- 打包依赖都在 `packaging` extra：`pyinstaller>=6.11,<7`、`nuitka>=2.7,<3`。
+- DeepSeek 默认地址改为官方 `https://api.deepseek.com`；旧 `/v1` 与尾斜杠仍识别为 DeepSeek。platform 启动时把旧 `deepseek-chat` / `deepseek-v4-flash` 迁移为 `deepseek-flash`，`deepseek-reasoner` 迁移为 `deepseek-v4-pro`，并原子写回 `config.toml`；失败只记 Warning。

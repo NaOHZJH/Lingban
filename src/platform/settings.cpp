@@ -116,14 +116,20 @@ void readState(const std::filesystem::path &file, Settings &settings)
     {
     } // 文件坏了当没有, 下次保存覆盖
 }
+
+// 官方地址是 https://api.deepseek.com；旧配置可能带 /v1 或尾斜杠，仍识别为 DeepSeek
+bool isDeepSeekBaseUrl(std::string url)
+{
+    while (!url.empty() && url.back() == '/')
+        url.pop_back();
+    return url == "https://api.deepseek.com" || url == "https://api.deepseek.com/v1";
+}
 } // namespace
 
 const std::vector<Provider> &providers()
 {
     static const std::vector<Provider> list = {
-        {L"DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat\ndeepseek-reasoner"},
-        {L"OpenAI", "https://api.openai.com/v1", "gpt-4o-mini\ngpt-4o\ngpt-4.1-mini"},
-        {L"本地 Ollama", "http://127.0.0.1:11434/v1", "qwen2.5\nllama3.1"},
+        {L"DeepSeek", "https://api.deepseek.com", "deepseek-flash\ndeepseek-v4-pro"},
         {L"自定义", "", ""},
     };
     return list;
@@ -131,11 +137,38 @@ const std::vector<Provider> &providers()
 
 int Settings::providerIndex() const
 {
+    if (baseUrl.empty())
+        return 0; // 新配置默认 DeepSeek, 免得首次打开是空地址
     const auto &list = providers();
     for (std::size_t i = 0; i + 1 < list.size(); ++i)
-        if (baseUrl == list[i].baseUrl)
+        if ((i == 0 && isDeepSeekBaseUrl(baseUrl)) || baseUrl == list[i].baseUrl)
             return (int)i;
     return (int)list.size() - 1;
+}
+
+bool migrateLegacyDeepSeek(Settings &settings)
+{
+    if (isDeepSeekBaseUrl(settings.baseUrl) == false)
+        return false;
+
+    bool changed = false;
+    if (settings.baseUrl != "https://api.deepseek.com")
+    {
+        settings.baseUrl = "https://api.deepseek.com";
+        changed = true;
+    }
+
+    std::string model = settings.model;
+    if (model == "deepseek-chat" || model == "deepseek-v4-flash")
+        model = "deepseek-flash";
+    else if (model == "deepseek-reasoner")
+        model = "deepseek-v4-pro";
+    if (model != settings.model)
+    {
+        settings.model = std::move(model);
+        changed = true;
+    }
+    return changed;
 }
 
 SettingsPaths resolvePaths()

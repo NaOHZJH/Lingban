@@ -33,6 +33,9 @@ struct Settings
     int providerIndex() const; // 匹配不上返回"自定义"项
 };
 
+// 旧 DeepSeek 配置迁移: 规范地址并映射已退役模型; 有变化返回 true
+bool migrateLegacyDeepSeek(Settings &settings);
+
 struct SettingsPaths
 {
     std::filesystem::path root;

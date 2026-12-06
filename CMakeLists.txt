@@ -165,3 +165,36 @@ if(DESKTOP_PET_BUILD_PLATFORM)
     set_tests_properties(settings_tests PROPERTIES CONFIGURATIONS Debug)
   endif()
 endif()
+
+# ai_service 打包: 显式目标, 不参与默认构建; 产物落在当前构建目录, 与 platform.exe 同级
+option(DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE "Add ai_service packaging targets" ON)
+if(DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE)
+  find_program(DESKTOP_PET_VENV_PYTHON NAMES python.exe
+               HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" NO_DEFAULT_PATH)
+  find_program(DESKTOP_PET_POWERSHELL NAMES powershell pwsh)
+  if(DESKTOP_PET_VENV_PYTHON AND DESKTOP_PET_POWERSHELL)
+    add_custom_target(ai_service_package_pyinstaller
+      COMMAND "${DESKTOP_PET_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+              -File "${CMAKE_SOURCE_DIR}/packaging/build_ai_service_pyinstaller.ps1"
+              -Python "${DESKTOP_PET_VENV_PYTHON}"
+              -BuildDir "${CMAKE_BINARY_DIR}"
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      COMMENT "Packaging ai_service with PyInstaller into ${CMAKE_BINARY_DIR}/ai_service"
+      USES_TERMINAL VERBATIM)
+    add_custom_target(ai_service_package_nuitka
+      COMMAND "${DESKTOP_PET_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+              -File "${CMAKE_SOURCE_DIR}/packaging/build_ai_service_nuitka.ps1"
+              -Python "${DESKTOP_PET_VENV_PYTHON}"
+              -BuildDir "${CMAKE_BINARY_DIR}"
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      COMMENT "Packaging ai_service with Nuitka into ${CMAKE_BINARY_DIR}/ai_service"
+      USES_TERMINAL VERBATIM)
+    # 兼容上一轮文档里的旧目标名; 新脚本请用上面两个明确目标
+    add_custom_target(ai_service_package DEPENDS ai_service_package_pyinstaller)
+    set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+                 "${CMAKE_BINARY_DIR}/ai_service" "${CMAKE_BINARY_DIR}/pyinstaller"
+                 "${CMAKE_BINARY_DIR}/nuitka")
+  else()
+    message(STATUS "ai_service packaging skipped: .venv/Scripts/python.exe or PowerShell not found")
+  endif()
+endif()
