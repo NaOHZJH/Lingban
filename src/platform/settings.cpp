@@ -384,3 +384,33 @@ std::wstring toWide(const std::string &text)
     MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), out.data(), size);
     return out;
 }
+
+bool hasUsableApiKey(const Settings &settings)
+{
+    const auto trim = [](const std::string &text) {
+        const auto first = text.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos)
+            return std::string();
+        return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+    };
+    const std::string key = trim(settings.apiKey);
+    const std::string envName = trim(settings.apiKeyEnv);
+    if (key.empty() == false && envName.empty() == false)
+        return false; // 服务端要求二者互斥
+    if (key.empty() == false)
+        return true;
+    if (envName.empty())
+        return false;
+
+    const std::wstring name = toWide(envName);
+    const DWORD size = GetEnvironmentVariableW(name.c_str(), nullptr, 0);
+    if (size == 0)
+        return false;
+    std::wstring value(size, L'\0');
+    const DWORD written = GetEnvironmentVariableW(name.c_str(), value.data(), size);
+    if (written == 0 || written >= size)
+        return false;
+    value.resize(written);
+    return value.find_first_not_of(L" \t\r\n") != std::wstring::npos;
+}
+

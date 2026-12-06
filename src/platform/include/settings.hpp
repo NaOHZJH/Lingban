@@ -53,3 +53,7 @@ std::string toUtf8(const std::wstring &text);
 std::wstring toWide(const std::string &text);
 
 bool serviceSettingsChanged(const Settings& before, const Settings& after);
+
+// 服务能否拿到可用密钥: 明文 api_key, 或 api_key_env 指向的非空环境变量;
+// 二者同时存在同样不可用(服务要求互斥)
+bool hasUsableApiKey(const Settings& settings);

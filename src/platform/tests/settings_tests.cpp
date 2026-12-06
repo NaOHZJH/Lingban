@@ -65,6 +65,32 @@ int main(int argc, char** argv)
         check(migrateLegacyDeepSeek(custom) == false && custom.model == "deepseek-chat");
     }
 
+    // 可用密钥判定: 明文 / api_key_env 指向的环境变量 / 二者冲突
+    {
+        Settings key;
+        check(!hasUsableApiKey(key));
+        key.apiKey = "  sk-test  ";
+        check(hasUsableApiKey(key));
+        key.apiKey = " \t\r\n";
+        check(!hasUsableApiKey(key)); // 服务端 trim 后为空
+        key.apiKey.clear();
+
+        const std::wstring envName = L"LINGBAN_TEST_API_KEY_" + std::to_wstring(GetCurrentProcessId());
+        key.apiKeyEnv = toUtf8(envName);
+        check(!hasUsableApiKey(key)); // 环境变量不存在
+        SetEnvironmentVariableW(envName.c_str(), L"  secret  ");
+        check(hasUsableApiKey(key));
+        SetEnvironmentVariableW(envName.c_str(), L"   ");
+        check(!hasUsableApiKey(key)); // 环境变量为空
+        SetEnvironmentVariableW(envName.c_str(), L"secret");
+        key.apiKey = "sk-test";
+        check(!hasUsableApiKey(key)); // 服务要求二者互斥
+        key.apiKey.clear();
+        check(hasUsableApiKey(key));
+        SetEnvironmentVariableW(envName.c_str(), nullptr);
+        check(!hasUsableApiKey(key));
+    }
+
     // 落盘往返: 引号/反斜杠/中文路径都要原样读回
     const path pet = root / L"pets" / L"小猫";
     create_directories(pet / L"appearance" / L"idle", ec);
