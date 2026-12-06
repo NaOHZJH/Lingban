@@ -28,6 +28,21 @@ std::filesystem::path executableDir()
 int main()
 {
     SetProcessDPIAware();
+    // 单实例：第二个 platform 会再拉一套 pet/service，且第二个 pet 可能连到
+    // 第一个服务，切人格时清空第一个实例的会话。
+    SetLastError(0);
+    HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\LingbanPlatformInstance");
+    if (instanceMutex == nullptr)
+    {
+        MessageBoxW(nullptr, L"无法创建单实例锁，程序退出。", L"灵伴", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        MessageBoxW(nullptr, L"灵伴已在运行。", L"灵伴", MB_OK | MB_ICONINFORMATION);
+        CloseHandle(instanceMutex);
+        return 0;
+    }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); // 文件夹选择框要求单元线程
 
     Log logger;
@@ -35,7 +50,8 @@ int main()
     const std::filesystem::path assets = dir / L"assets";
     const SettingsPaths paths = resolvePaths();
 
-    Job job; // platform 崩溃时由系统连带结束子进程
+    Job petJob;     // platform 崩溃时由系统连带结束 pet
+    Job serviceJob; // 服务单独一 Job，重启时可先整树回收 onefile 父/子进程
     Process service;
     Process pet;
     int servicePort = 0;
@@ -63,23 +79,25 @@ int main()
             return;
         }
         if (pet.start(quotePath(dir / L"pet.exe") + L" " + quotePath(target) + L" " + session, dir))
-            job.assign(pet.native());
+            petJob.assign(pet.native());
         else
             logger.error("Platform", "Failed to start pet.exe: " + std::to_string(GetLastError()));
     };
 
     bool quit = false;
+    int serviceRestarts = 0; // 用户确认：服务崩溃后最多自动重启 3 次
     SettingsWindow window(logger, paths, assets, [&](const Settings &saved) {
         const bool restartService = serviceSettingsChanged(settings, saved);
         const bool restartPet = settings.pet.lexically_normal() != saved.pet.lexically_normal();
         settings = saved;
-        // 只重启受影响的部分: 换形象不打断 AI 会话
+        // 切换形象按确认行为会重启服务（内存会话不保留）
         if (restartPet)
             platform::stopPet(pet, logger);
         if (restartService)
         {
             platform::stopService(service, servicePort, logger);
-            platform::startService(service, job, logger, dir, servicePort);
+            platform::startService(service, serviceJob, logger, dir, servicePort);
+            serviceRestarts = 0; // 用户主动改配置后重新给 3 次机会
         }
         if (restartPet)
             startPet();
@@ -89,20 +107,42 @@ int main()
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
 
-    platform::startService(service, job, logger, dir, servicePort); // 服务先起, 桌宠扫不到会自己重扫
+    platform::startService(service, serviceJob, logger, dir, servicePort); // 服务先起, 桌宠扫不到会自己重扫
     startPet();
 
     MSG message{};
     while (quit == false)
     {
-        HANDLE waitHandle = pet.native();
-        const DWORD count = waitHandle != nullptr ? 1 : 0;
-        const DWORD waited =
-            MsgWaitForMultipleObjects(count, count != 0 ? &waitHandle : nullptr, FALSE, INFINITE, QS_ALLINPUT);
-        if (count != 0 && waited == WAIT_OBJECT_0)
+        const HANDLE petHandle = pet.native();
+        const HANDLE serviceHandle = service.native();
+        HANDLE waitHandles[2] = {};
+        DWORD count = 0;
+        if (petHandle != nullptr)
+            waitHandles[count++] = petHandle;
+        if (serviceHandle != nullptr)
+            waitHandles[count++] = serviceHandle;
+        const DWORD waited = MsgWaitForMultipleObjects(count, count != 0 ? waitHandles : nullptr, FALSE, INFINITE,
+                                                       QS_ALLINPUT);
+        if (waited < count)
         {
-            quit = true; // 桌宠自己退出了(比如按 Esc): platform 一起收摊
-            break;
+            if (waitHandles[waited] == petHandle)
+            {
+                quit = true; // 桌宠自己退出了(比如按 Esc): platform 一起收摊
+                break;
+            }
+            // 服务进程退出：句柄已经 signaled，terminate() 只回收句柄；pet 会自己重扫。
+            service.terminate();
+            if (serviceRestarts < 3)
+            {
+                ++serviceRestarts;
+                logger.warning("Platform", "AI service exited; restarting (" + std::to_string(serviceRestarts) + "/3)");
+                platform::startService(service, serviceJob, logger, dir, servicePort);
+            }
+            else
+            {
+                logger.error("Platform", "AI service exited; restart limit reached (3)");
+            }
+            continue;
         }
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
         {
@@ -120,5 +160,6 @@ int main()
     platform::stopPet(pet, logger);
     platform::stopService(service, servicePort, logger);
     CoUninitialize();
+    CloseHandle(instanceMutex);
     return 0;
 }

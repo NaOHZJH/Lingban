@@ -147,6 +147,9 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
         return true;
     };
 
+    // 回收上一次服务留下的进程树（onefile 会留下 bootloader 子进程）。
+    if (job.terminate() == false)
+        logger.warning("Platform", "Failed to terminate the previous service job");
     servicePort = freePort();
     const std::wstring port = L" --port " + std::to_wstring(servicePort);
     // settings.conf 与 platform.exe 同目录, 服务与设置界面读同一份

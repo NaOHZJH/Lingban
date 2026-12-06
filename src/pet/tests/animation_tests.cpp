@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <vector>
 
 namespace
@@ -31,10 +32,14 @@ int main()
 {
     using namespace std::filesystem;
     int failures = 0;
-    const auto check = [&failures](bool ok) {
+    const auto check_impl = [&failures](bool ok, const char* what, int line) {
         if (ok == false)
+        {
             ++failures;
+            std::cerr << "line " << line << ": check failed: " << what << "\n";
+        }
     };
+#define check(expr) check_impl((expr), #expr, __LINE__)
 
     const std::vector<unsigned int> frames{10, 20};
     auto sample = interpolation::sample(frames, 100, 50, 3);
@@ -115,6 +120,25 @@ int main()
     check(defaults.frameMs("idle") == 1500);
     check(defaults.getSteps() == interpolation::defaultSteps && defaults.getBake() == false);
     check(exists(root / L"user-empty" / L"animations"));
+
+    // 用户覆盖模板不复制 card.conf 的默认值: 之后 card.conf 更新 steps 仍生效
+    const auto templateDir = root / L"template";
+    write(templateDir / L"card.conf", "[render]\nsteps = 3\n");
+    Config templated(logger, templateDir, {{"idle", 2}}, root / L"user-template");
+    check(templated.getSteps() == 3);
+    const auto templateOverride = overrideFile(root / L"user-template");
+    check(!templateOverride.empty());
+    if (!templateOverride.empty())
+    {
+        std::ifstream file(templateOverride, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(file)), {});
+        check(text.find("\nsteps =") == std::string::npos);
+        write(templateDir / L"card.conf", "[render]\nsteps = 5\n");
+        last_write_time(templateDir / L"card.conf",
+                        last_write_time(templateDir / L"card.conf") + std::chrono::seconds(1));
+        const auto changed = templated.poll();
+        check(changed.changed && changed.success && templated.getSteps() == 5);
+    }
 
     // 主循环间隔: 全局 fps 决定, 上限 20ms; 未配置用 20ms
     check(defaults.tickMs() == 20);

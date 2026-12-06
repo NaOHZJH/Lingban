@@ -37,16 +37,21 @@ std::string utf8(const std::filesystem::path& path)
     return std::string(text.begin(), text.end());
 }
 
-// 第一次运行没有素材配置时补一份可直接改的 INI 模板。
-void writeDefault(const std::filesystem::path& path)
+// 用户覆盖只写需要改的键；不要把角色 card.conf 的默认值抄进来，
+// 否则以后更新 card.conf（例如 walk 的 steps）会被旧覆盖永久盖住。
+bool writeDefault(const std::filesystem::path& path)
 {
     std::ofstream file(path);
     if (file.is_open() == false)
-        return;
-    file << "# Lingban Pet 默认配置: 缺失字段走内置默认值\n";
-    file << "[meta]\nversion = 1\n\n";
-    file << "[render]\nsteps = 0\nbake = false\n";
-    file << "\n[emotions]\n# happy = happy\n# sad = sad\n# curious = think\n";
+        return false;
+    file << "# Lingban Pet 用户覆盖模板\n";
+    file << "# 只写需要覆盖的键；未写的键继续沿用 <角色目录>/card.conf。\n";
+    file << "# 需要改配置版本时再写 [meta] / version。\n\n";
+    file << "# [render]\n# steps = 3\n# bake = false\n\n";
+    file << "# [window]\n# width = 320\n# height = 320\n# scale = 1.0\n\n";
+    file << "# [animations.idle]\n# frame_ms = 250\n\n";
+    file << "# [emotions]\n# happy = happy\n# sad = sad\n# curious = think\n";
+    return file.good();
 }
 
 std::filesystem::path overridePath(const std::filesystem::path& directory,
@@ -99,12 +104,9 @@ void Config::ensureOverride()
     std::error_code ec;
     if (std::filesystem::exists(overrideFile, ec))
         return;
-    if (std::filesystem::exists(directory / FILE_NAME, ec))
-        std::filesystem::copy_file(directory / FILE_NAME, overrideFile, ec);
-    else
-        writeDefault(overrideFile);
-    if (ec)
-        logger.warning("Config", "Failed to create " + utf8(overrideFile) + ": " + ec.message());
+    // 不复制 card.conf：复制会把当时的默认值固化进覆盖，之后 card.conf 更新就再也盖不回来。
+    if (writeDefault(overrideFile) == false)
+        logger.warning("Config", "Failed to create " + utf8(overrideFile));
 }
 
 bool Config::load()
