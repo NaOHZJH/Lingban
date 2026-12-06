@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""ai_service onedir 打包配置；产物目录名固定 ai_service，platform 按此路径查找。"""
+"""ai_service 单文件打包配置；产物名固定 ai_service.exe，与 platform.exe 同级。"""
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -29,8 +29,9 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
+    a.binaries,
+    a.datas,
     [],
-    exclude_binaries=True,
     name="ai_service",
     debug=False,
     bootloader_ignore_signals=False,
@@ -42,13 +43,4 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-)
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name="ai_service",
 )

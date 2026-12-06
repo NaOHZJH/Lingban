@@ -126,7 +126,7 @@ void stopPet(Process &pet, Log &logger)
     }
 }
 
-// 服务程序按 打包产物 > 仓库 .venv > py 启动器 依次尝试; pet 自己扫 8000-8010, 晚启动也能接上
+// 服务程序按 单文件产物 > 仓库 .venv > py 启动器 依次尝试; pet 自己扫 8000-8010, 晚启动也能接上
 // shortcut: 只认这三种位置, 换部署布局时要同步改这里
 bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir,
                   int &servicePort)
@@ -149,7 +149,8 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
 
     servicePort = freePort();
     const std::wstring port = L" --port " + std::to_wstring(servicePort);
-    const std::filesystem::path packaged = dir / L"ai_service" / L"ai_service.exe";
+    // Release 构建把 ai_service.exe 与 pet.exe/platform.exe 放同一目录, 与 pet 一样直接拉起
+    const std::filesystem::path packaged = dir / L"ai_service.exe";
     if (std::filesystem::exists(packaged))
         return spawn(quotePath(packaged) + port, dir, packaged.string());
 

@@ -9,7 +9,7 @@
 - 客户端采用 C++ + GLFW；网络通信采用 Windows 原生 WinHTTP WebSocket（2026-12-01 确认，取代原 Boost.Asio + Boost.Beast）。
 - Python 后端保留 FastAPI WebSocket，通过 JSON 文本消息提供服务。
 - 用户负责 Python AI 服务、C++ 客户端通信模块与双端联调；职责范围不包含窗口、界面和角色渲染。
-- 正式应用由 C++ 客户端启动并管理独立后端进程，继续交付完整 PyInstaller onedir 目录。
+- 正式应用由 C++ 客户端启动并管理独立后端进程，继续交付完整 PyInstaller 单文件 `ai_service.exe`。
 - 不引入 Qt 6 作为通信依赖，不自行实现 WebSocket 握手与分帧（握手、分帧、ping/pong 由 WinHTTP 完成）。
 
 ## 本轮范围
@@ -273,7 +273,7 @@ C++ 侧以 `src/ai_service/protocol/models.py` 为唯一对齐基准：
 
 进程启动成功不等于后端就绪。业务 `cancel` 仅取消生成请求，不代表关闭服务；关闭必须使用 `/shutdown`（仅通过 `python -m ai_service` 启动时可用，外部 uvicorn 加载时返回 503）。
 
-2026-12-03：`src/platform` 已按用户要求落定进程托管——`CreateProcessW` 拉起 `pet.exe` 与 `ai_service`，端口在 `8000-8010` 内取第一个可绑定者、桌宠后台扫描同一区间，退出先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（不猜主窗口，对话框开着也不会漏；等 5 秒兜底 `TerminateProcess`）再结束服务，Job Object 兜底；打包产物路径按 `<platform.exe 目录>\ai_service\ai_service.exe` 预留。本机连接鉴权仍未实现。
+2026-12-03：`src/platform` 已按用户要求落定进程托管——`CreateProcessW` 拉起 `pet.exe` 与 `ai_service`，端口在 `8000-8010` 内取第一个可绑定者、桌宠后台扫描同一区间，退出先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（不猜主窗口，对话框开着也不会漏；等 5 秒兜底 `TerminateProcess`）再结束服务，Job Object 兜底；打包产物路径按 `<platform.exe 目录>\ai_service.exe` 预留。本机连接鉴权仍未实现。
 
 ## 当前状态与待验证项
 

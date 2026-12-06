@@ -1,6 +1,5 @@
 # 桌宠宿主：GLFW + glad + stb_image + 客户端通信库。
-# 产物写到 build/，与 build/assets 同级，双击或从该目录启动才能读到素材。
-set(DESKTOP_PET_RUNTIME_DIR "${CMAKE_SOURCE_DIR}/build")
+# 产物目录由顶层 DESKTOP_PET_RUNTIME_DIR 统一给出（build/，与 build/assets 同级）。
 
 find_package(Threads REQUIRED)
 

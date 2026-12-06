@@ -1,6 +1,6 @@
 # AI 桌宠后端服务
 
-Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化、PyInstaller 打包和客户端进程集成尚未实现。
+Python 3.13 + FastAPI 后端服务：可独立启动，提供健康检查、WebSocket 通信、内存会话和异步模型调用。真实模型已通过 OpenAI 兼容接口接入（`openai` SDK 的 `AsyncOpenAI`）；持久化存储和客户端安装包集成尚未实现。
 
 技术选型见 [docs/AI服务端技术约束.md](docs/AI服务端技术约束.md)，实施进度见 [docs/python-service-bootstrap.md](docs/python-service-bootstrap.md)。
 
@@ -241,10 +241,9 @@ src/ai_service/
   resources/persona/default.md
 
 packaging/
-  entry.py                 # 打包入口（PyInstaller / Nuitka 共用）
+  entry.py                 # PyInstaller 打包入口
   ai_service.spec          # PyInstaller 配置
   build_ai_service_pyinstaller.ps1
-  build_ai_service_nuitka.ps1
 
 tools/
   mock_client.py           # 开发用模拟客户端
@@ -265,9 +264,9 @@ AGENTS.md                  # 项目执行约定
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、上下文预算、文件日志/请求记录、情绪输出、人格运行时切换（HTTP 控制面，服务重启后恢复内置人格）与 PyInstaller onedir 打包；不包含持久化存储和客户端安装包集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、上下文预算、文件日志/请求记录、情绪输出、人格运行时切换（HTTP 控制面，服务重启后恢复内置人格）与 PyInstaller 单文件打包；不包含持久化存储和客户端安装包集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
-真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。上下文预算已实现：按 token 估算裁剪历史并预留输出上限（见「上下文预算」）；启发式压缩与滚动摘要留待后续。PyInstaller onedir 打包已实现（见「后端打包」），由 platform 优先启动产物；持久化存储仍留待后续。
+真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。上下文预算已实现：按 token 估算裁剪历史并预留输出上限（见「上下文预算」）；启发式压缩与滚动摘要留待后续。PyInstaller 单文件打包已实现（见「后端打包」），由 platform 优先启动产物；持久化存储仍留待后续。
 
 ## 相关文档
 
@@ -329,7 +328,7 @@ Release 产物为 `build/pet.exe` 与统一入口 `build/platform.exe`；Debug �
 - 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
 - 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商 DeepSeek / 自定义、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
 - 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前角色目录，`pets` 为添加过的目录，只登记路径、不复制）。
-- 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
+- 服务启动按顺序探测：`<platform.exe 目录>\ai_service.exe`（Release 构建产物，与 pet 同目录同方式拉起）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
 - `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
 
 ### 角色配置 card.conf（INI，2026-12-06）
@@ -405,27 +404,23 @@ animation = idle
 
 完整示例见 [docs/behavior.conf.example](docs/behavior.conf.example)；`build/assets/default` 与 `build/assets/fish` 已放本地示例。
 
-## 后端打包（PyInstaller / Nuitka 双轨，2026-12-06）
+## 后端打包（PyInstaller 单文件，2026-12-06）
 
-两套打包脚本共用 `packaging/entry.py`，都输出到当前 CMake 构建目录的 `ai_service/`，与 `platform.exe` 同级；platform 启动时优先使用 `<platform.exe 目录>\ai_service\ai_service.exe`。目录模式（PyInstaller onedir / Nuitka standalone），部署时整个 `ai_service/` 一起分发。
+`packaging/entry.py` 是唯一打包入口。Release 构建随默认目标产出单文件 `build/ai_service.exe`，与 `pet.exe`、`platform.exe` 并列；platform 启动时优先拉起同目录的 `ai_service.exe`（与 pet 相同的子进程 + Job 托管）。单文件启动会先解压到 `%TEMP%`，首启约 1–2 秒，部分杀软可能拦截首次运行。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[packaging]"
+cmake --preset default
+cmake --build --preset default        # 同时产出 build/ai_service.exe
 
-# PyInstaller
-.\packaging\build_ai_service_pyinstaller.ps1
+# 只重新打包（不动 C++ 构建）
 cmake --build build --target ai_service_package_pyinstaller
-
-# Nuitka（首次编译较慢；本机默认走 MSVC）
-.\packaging\build_ai_service_nuitka.ps1 -Compiler msvc
-cmake --build build --target ai_service_package_nuitka
 ```
 
-- 两个脚本默认 `-Python <repo>\.venv\Scripts\python.exe`；所有 pip 安装与编译都使用项目 `.venv`，不碰系统 Python。
-- 两个脚本都支持 `-BuildDir`、`-OutputDir`；默认输出同一目录，后跑覆盖前一个，需要对比时用 `-OutputDir` 分开。
-- 旧 CMake 目标名 `ai_service_package` 保留为 **PyInstaller** 兼容别名；新命令请用两个明确目标。
-- 产物：`build/ai_service/ai_service.exe` + 依赖目录；`cmake --build build --target clean` 会清理产物与两种工作目录。
-- 冒烟验证：`build\ai_service\ai_service.exe --port 8000 --mock --config <绝对路径> --data-dir <绝对路径>`，检查 `/health`、WebSocket 流式回复、`/shutdown` 与人格资源加载。
+- 脚本默认 `-Python <repo>\.venv\Scripts\python.exe`；依赖缺失时用同一解释器的 pip 在 `.venv` 内自动补装，不碰系统 Python。
+- 支持 `-BuildDir`、`-OutputFile`，默认输出 `<构建目录>/ai_service.exe`。
+- Debug 构建不打包；需要时用上面的显式目标。旧目标名 `ai_service_package` 保留为兼容别名。
+- 产物：`build/ai_service.exe`；`cmake --build build --target clean` 会清理该文件与 `build/pyinstaller` 工作目录。
+- 冒烟验证：`build\ai_service.exe --port 8000 --mock --config <绝对路径> --data-dir <绝对路径>`，检查 `/health`、WebSocket 流式回复、`/shutdown` 与人格资源加载。
 
 ## 平台配置保护（2026-12-05）
 

@@ -1,4 +1,4 @@
-"""打包入口（PyInstaller / Nuitka 共用）：保持 ai_service 包上下文，复用 python -m ai_service。"""
+"""PyInstaller 打包入口：保持 ai_service 包上下文，复用 python -m ai_service。"""
 import os
 import sys
 

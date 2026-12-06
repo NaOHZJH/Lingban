@@ -45,6 +45,9 @@ option(DESKTOP_PET_BUILD_CLIENT "Build the C++ client libraries, CLI and tests" 
 option(DESKTOP_PET_BUILD_PLATFORM "Build the platform host (tray, settings, child processes)" ON)
 option(DESKTOP_PET_BUILD_TESTS "Build C++ tests (Debug only)" ON)
 
+# 运行产物统一放到 build/, 与 assets 同级; pet/platform/ai_service 三件并列
+set(DESKTOP_PET_RUNTIME_DIR "${CMAKE_SOURCE_DIR}/build")
+
 # Windows 可执行文件资源: 图标 + 版本信息
 if(WIN32)
   enable_language(RC)
@@ -147,7 +150,7 @@ if(DESKTOP_PET_BUILD_PLATFORM)
   target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log user32 gdi32 shell32 ole32 ws2_32
                                                winhttp)
   set_target_properties(desktop_pet_platform PROPERTIES OUTPUT_NAME platform
-                        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build")
+                        RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
 
   if(DESKTOP_PET_TESTS_ENABLED)
     # 只测设置读写与目录扫描, 不建窗口
@@ -166,34 +169,48 @@ if(DESKTOP_PET_BUILD_PLATFORM)
   endif()
 endif()
 
-# ai_service 打包: 显式目标, 不参与默认构建; 产物落在当前构建目录, 与 platform.exe 同级
+# ai_service 打包: 单文件 ai_service.exe, 与 pet/platform 并列; Release 构建随 ALL 产出
 option(DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE "Add ai_service packaging targets" ON)
 if(DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE)
   find_program(DESKTOP_PET_VENV_PYTHON NAMES python.exe
                HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" NO_DEFAULT_PATH)
   find_program(DESKTOP_PET_POWERSHELL NAMES powershell pwsh)
   if(DESKTOP_PET_VENV_PYTHON AND DESKTOP_PET_POWERSHELL)
-    add_custom_target(ai_service_package_pyinstaller
+    set(DESKTOP_PET_AI_SERVICE_EXE "${DESKTOP_PET_RUNTIME_DIR}/ai_service.exe")
+    # 只跟踪源码/配置变化; 依赖装了新版等环境变化请删产物或跑显式目标
+    file(GLOB_RECURSE DESKTOP_PET_AI_SERVICE_SOURCES CONFIGURE_DEPENDS
+         "${CMAKE_SOURCE_DIR}/src/ai_service/*.py")
+    add_custom_command(
+      OUTPUT "${DESKTOP_PET_AI_SERVICE_EXE}"
       COMMAND "${DESKTOP_PET_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
               -File "${CMAKE_SOURCE_DIR}/packaging/build_ai_service_pyinstaller.ps1"
               -Python "${DESKTOP_PET_VENV_PYTHON}"
-              -BuildDir "${CMAKE_BINARY_DIR}"
+              -BuildDir "${DESKTOP_PET_RUNTIME_DIR}"
       WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-      COMMENT "Packaging ai_service with PyInstaller into ${CMAKE_BINARY_DIR}/ai_service"
+      DEPENDS "${CMAKE_SOURCE_DIR}/packaging/entry.py"
+              "${CMAKE_SOURCE_DIR}/packaging/ai_service.spec"
+              "${CMAKE_SOURCE_DIR}/packaging/build_ai_service_pyinstaller.ps1"
+              "${CMAKE_SOURCE_DIR}/pyproject.toml"
+              ${DESKTOP_PET_AI_SERVICE_SOURCES}
+      COMMENT "Packaging ai_service (onefile) into ${DESKTOP_PET_AI_SERVICE_EXE}"
       USES_TERMINAL VERBATIM)
-    add_custom_target(ai_service_package_nuitka
-      COMMAND "${DESKTOP_PET_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
-              -File "${CMAKE_SOURCE_DIR}/packaging/build_ai_service_nuitka.ps1"
-              -Python "${DESKTOP_PET_VENV_PYTHON}"
-              -BuildDir "${CMAKE_BINARY_DIR}"
-      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-      COMMENT "Packaging ai_service with Nuitka into ${CMAKE_BINARY_DIR}/ai_service"
-      USES_TERMINAL VERBATIM)
-    # 兼容上一轮文档里的旧目标名; 新脚本请用上面两个明确目标
+    add_custom_target(ai_service_package_pyinstaller DEPENDS "${DESKTOP_PET_AI_SERVICE_EXE}")
+    # 兼容旧文档里的目标名; 新命令请用 ai_service_package_pyinstaller
     add_custom_target(ai_service_package DEPENDS ai_service_package_pyinstaller)
+    # Release 构建自动产出; Debug 只编 pet/platform, 需要打包时用上面的显式目标
+    if(CMAKE_CONFIGURATION_TYPES)
+      add_custom_target(ai_service_exe ALL DEPENDS "${DESKTOP_PET_AI_SERVICE_EXE}")
+      foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        string(TOUPPER "${config}" config_upper)
+        if(NOT config_upper STREQUAL "RELEASE")
+          set_target_properties(ai_service_exe PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD_${config_upper} TRUE)
+        endif()
+      endforeach()
+    elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
+      add_custom_target(ai_service_exe ALL DEPENDS "${DESKTOP_PET_AI_SERVICE_EXE}")
+    endif()
     set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
-                 "${CMAKE_BINARY_DIR}/ai_service" "${CMAKE_BINARY_DIR}/pyinstaller"
-                 "${CMAKE_BINARY_DIR}/nuitka")
+                 "${DESKTOP_PET_AI_SERVICE_EXE}" "${DESKTOP_PET_RUNTIME_DIR}/pyinstaller")
   else()
     message(STATUS "ai_service packaging skipped: .venv/Scripts/python.exe or PowerShell not found")
   endif()

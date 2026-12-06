@@ -22,7 +22,6 @@ dev = [
 ]
 packaging = [
     "pyinstaller>=6.11,<7",
-    "nuitka>=2.7,<3",
 ]
 
 [tool.setuptools]
