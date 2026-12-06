@@ -1,11 +1,13 @@
 """FastAPI 应用工厂、生命周期、健康检查、关闭控制与 WebSocket 接入。"""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 
+from .api.persona import router as persona_router
 from .api.ws import websocket_endpoint
 from .config import load_config, prepare_directories
 from .core.context import ContextBudget
@@ -44,6 +46,7 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
             app.state.llm = llm if llm is not None else OpenAICompatibleLLM(config)
             handlers = configure_logging(selected, config.log_level)
             app.state.log_handlers = handlers
+            app.state.persona_lock = asyncio.Lock()
             app.state.ready = True
             yield
         finally:
@@ -66,7 +69,9 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
                     app.state.config = None
 
     app = FastAPI(title="AI 桌宠后端服务", version="0.1.0", lifespan=lifespan)
+    app.include_router(persona_router)
     app.state.ready = False
+    app.state.control_enabled = False
     app.state.request_shutdown = None
 
     @app.get("/health")

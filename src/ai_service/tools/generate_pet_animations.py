@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""生成火柴人桌宠动画帧到 build/assets/default/{walk,idle,rest,drag}/frame_XX.png。
+"""生成火柴人桌宠动画帧到 build/assets/default/appearance/{walk,idle,rest,drag}/frame_XX.png,
+缺失时补一份 INI 格式的 build/assets/default/card.conf。
 
 用法: python3 tools/generate_pet_animations.py
 纯标准库; 输出 100x100 RGBA 透明底, alpha 未预乘(graphic.cpp 载入时会预乘)。
@@ -13,7 +14,15 @@ W = H = 100
 INK = (40, 40, 44)
 BODY_W, LIMB_W, HEAD_W, HEAD_R = 3.6, 3.2, 3.2, 8.5
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "build", "assets", "default")
+OUT = os.path.join(ROOT, "build", "assets", "default", "appearance")
+CARD_CONF = """# Lingban Pet 生成的默认配置: 缺失字段走内置默认值
+[meta]
+version = 1
+
+[render]
+steps = 3
+bake = false
+"""
 
 BODY = (("neck", "hip"), ("l_sh", "r_sh"))
 LIMBS = (("l_sh", "l_el"), ("l_el", "l_hand"), ("r_sh", "r_el"), ("r_el", "r_hand"),
@@ -194,6 +203,13 @@ def main():
             assert struct.unpack(">II", data[16:24]) == (W, H)
             assert max(max(row) for row in canvas) > 0.5
         print("%-5s %2d frames -> %s" % (name, n, folder))
+    card = os.path.join(os.path.dirname(OUT), "card.conf")
+    if os.path.exists(card):
+        print("card.conf kept -> %s" % card)
+    else:
+        with open(card, "w", encoding="utf-8") as f:
+            f.write(CARD_CONF)
+        print("card.conf -> %s" % card)
 
 
 if __name__ == "__main__":

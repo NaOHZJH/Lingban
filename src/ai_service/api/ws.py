@@ -49,7 +49,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     sessions: SessionStore = state.sessions
     registry: RequestRegistry = state.requests
     llm: AsyncLLM = state.llm
-    persona: Persona = state.persona
     config: ServiceConfig = state.config
     budget: ContextBudget = state.context_budget
 
@@ -91,8 +90,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
             try:
                 if message.type is MessageType.USER_MESSAGE:
+                    # 每条消息读取当前人格，已连接会话在切换后立即生效
                     await _handle_user_message(
-                        connection, message, sessions, registry, llm, persona, config, budget
+                        connection, message, sessions, registry, llm, state.persona, config, budget
                     )
                 else:
                     await _handle_cancel(connection, message, sessions, registry)

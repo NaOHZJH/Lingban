@@ -1,0 +1,35 @@
+// Icon + version info for pet.exe / platform.exe; data from the ico and info.txt beside this file.
+// No #include: llvm-rc leaves a preprocessed temp file in this directory when the rc includes headers.
+
+// ID 1 (IDI_ICON1 in resource.h): Explorer picks the lowest icon ID for the exe file icon.
+1 ICON "lingban-icon.ico"
+
+// ID 1 (RT_VERSION): VS_VERSION_INFO in winver.h is ID 1; Windows version API only reads ID 1.
+1 VERSIONINFO
+ FILEVERSION     0,1,0,0
+ PRODUCTVERSION  0,1,0,0
+ FILEFLAGSMASK   0x3fL   // VS_FFI_FILEFLAGSMASK
+ FILEFLAGS       0
+ FILEOS          0x40004L // VOS_NT_WINDOWS32
+ FILETYPE        0x1L     // VFT_APP
+ FILESUBTYPE     0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Firefly Group"
+            VALUE "FileDescription",  "Lingban Desktop Pet"
+            VALUE "FileVersion",      "0.1.0.0"
+            VALUE "InternalName",     "Lingban"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 Firefly Group"
+            VALUE "ProductName",      "Lingban"
+            VALUE "ProductVersion",   "0.1.0"
+            VALUE "Comments",         "2026/12/6"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

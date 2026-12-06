@@ -118,3 +118,14 @@ README.md
 - 关闭阶段等待在途任务上限由 5 秒改为 1.5 秒（最坏 3 秒），为客户端 5 秒窗口留余量。
 - 新增 `tests/test_shutdown.py`（成功、Origin 拒绝、无回调、未就绪、GET 405）。
 - 当前 123 项测试及 `pip check` 通过；冒烟验证：带 Origin 的 POST 返回 403 且进程存活；正常关闭（含在途请求）约 0.3 秒退出、退出码 0、端口释放；SIGINT 退出码 0。
+
+## 2026-12-06 人格切换接口（HTTP）
+
+- 新增本机 HTTP 控制面接口：`GET /persona` 查询当前人格，`POST /persona` 运行时切换人格；两者均不改变 WebSocket 协议 v0.1，也不属于 WebSocket 消息协议。
+- 查询：服务就绪返回 `200` `{"persona_id","persona_version"}`；未就绪返回 `503`。
+- 切换请求体为 JSON 对象，必须且只能包含 `id`、`version`、`system_prompt`，三者均为字符串。`id` / `version` 匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` 且不含控制字符；`system_prompt` 去除首尾空白后非空、不含 NUL、有效 UTF-8、不超过 256 KiB，并通过现有 `ContextBudget` 校验（能放入上下文）；整个请求体上限 512 KiB。
+- 错误处理：带 `Origin` 返回 `403`；未就绪 `503`；有在途对话请求 `409`；请求体超过 512 KiB `413`；JSON/字段/格式非法 `400`；提示词超出上下文预算 `422`。
+- 成功返回 `200` `{"status":"ok","persona_id","persona_version","sessions_cleared"}`；清空全部内存会话并更新会话存储的人格，新会话与现有 WebSocket 连接的下一条 `user_message` 使用新人格。
+- 人格仅对当前服务进程有效，服务重启后恢复内置“灵伴”人格；本次不做持久化。
+- 安全门：`app.state.control_enabled` 默认 `False`，仅在 `python -m ai_service` 的 `__main__.py` 中设为 `True`；未启用时 `GET/POST /persona` 返回 `503`。因此与 `/shutdown` 类似，仅通过 `python -m ai_service` 启动时可用，外部 uvicorn 直接加载 `ai_service.app:app` 时不可用。
+- 当前 137 项 Python 测试通过；新增 `tests/test_persona_switch.py`（11 项）及 `tests/test_sessions.py` 中 3 项人格/会话测试。冒烟验证：`python -m ai_service --mock` 启动后 GET 返回内置人格，POST 切换返回 200，再次 GET 返回新人格，`/shutdown` 正常退出。

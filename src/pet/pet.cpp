@@ -6,9 +6,11 @@
 #include <shellapi.h>
 
 #include "include/anime.hpp"
+#include "include/behavior.hpp"
 #include "include/chat.hpp"
 #include "include/dialog.hpp"
 #include "include/graphic.hpp"
+#include "include/persona_card.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -16,10 +18,24 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace
 {
-    const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久才算拖动, 单击不闪 drag 姿势
+    std::string utf8FromWide(const std::wstring &text)
+    {
+        if (text.empty())
+            return {};
+        const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0,
+                                             nullptr, nullptr);
+        if (size <= 0)
+            return {};
+        std::string out(static_cast<std::size_t>(size), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
+        return out;
+    }
+
+    const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久就算拖动; 松开时的单击判定另看位移和时长
 
     // 无人操作时自己溜达: 待机几秒 -> 缓动走向随机目标 -> 再待机
     struct Wander
@@ -38,14 +54,16 @@ namespace
             nextMoveAt = now + std::chrono::milliseconds(std::uniform_int_distribution<int>(4000, 12000)(rng));
         }
 
-        void pick(GLFWwindow *window, int side)
+        void stop() { walking = false; }
+
+        void pick(GLFWwindow *window, int width, int height)
         {
             GLFWmonitor *monitor = glfwGetPrimaryMonitor();
             int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
             if (monitor == nullptr) return;
             glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
             if (areaW <= 0 || areaH <= 0) return;
-            const int maxX = std::max(areaX, std::max(areaX, areaX + areaW - side)), maxY = std::max(areaY, std::max(areaY, areaY + areaH - side));
+            const int maxX = std::max(areaX, areaX + areaW - width), maxY = std::max(areaY, areaY + areaH - height);
             int winX = 0, winY = 0;
             glfwGetWindowPos(window, &winX, &winY);
             const int curX = std::clamp(winX, areaX, maxX), curY = std::clamp(winY, areaY, maxY);
@@ -54,17 +72,18 @@ namespace
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
+                const int unit = std::max(1, std::min(width, height));
                 // 屏幕坐标 y 向下: 向下的步子比向上的多, 撞到底边被 clamp 截停, 宠物因此多在下方活动
-                double dx = side * uniform(-4.0, 4.0);
-                double dy = uniform(0.0, 1.0) < 0.7 ? side * uniform(1.0, 3.0) : -side * uniform(0.5, 1.5);
+                double dx = unit * uniform(-4.0, 4.0);
+                double dy = uniform(0.0, 1.0) < 0.7 ? unit * uniform(1.0, 3.0) : -unit * uniform(0.5, 1.5);
                 double tx = std::clamp(curX + dx, (double)areaX, (double)maxX);
                 double ty = std::clamp(curY + dy, (double)areaY, (double)maxY);
                 double distance = std::hypot(tx - curX, ty - curY);
-                if (distance < side * 0.5)
+                if (distance < unit * 0.5)
                     continue; // 已经贴底又抽到向下, clamp 后几乎没动, 重抽
 
                 auto now = std::chrono::steady_clock::now();
-                double seconds = std::clamp(distance / (side * 0.5), 0.6, 8.0);
+                double seconds = std::clamp(distance / (unit * 0.5), 0.6, 8.0);
                 startX = curX, startY = curY, targetX = tx, targetY = ty;
                 faceLeft = tx < curX; // 每趟只在起步时定朝向, 走到一半不改, 免得坐标抖动来回翻
                 walkStart = now;
@@ -77,14 +96,14 @@ namespace
         }
 
         // 返回 true 表示这一帧在走路(画 walk 贴图)
-        bool update(GLFWwindow *window, int side)
+        bool update(GLFWwindow *window, int width, int height)
         {
             auto now = std::chrono::steady_clock::now();
             if (walking == false)
             {
                 if (now < nextMoveAt)
                     return false;
-                pick(window, side);
+                pick(window, width, height);
                 if (walking == false)
                     return false;
             }
@@ -111,16 +130,15 @@ int main()
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &args);
     std::filesystem::path directory = args > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(L"default");
     std::string session;
-    if (args > 2) {
-        const std::wstring value = argv[2];
-        session.assign(value.begin(), value.end());
-    }
+    if (args > 2)
+        session = utf8FromWide(argv[2]);
     LocalFree(argv);
     std::error_code error;
     if (std::filesystem::is_directory(directory, error) == false)
-        directory = std::filesystem::path(L"assets") / directory; // 直接运行 pet.exe 时仍按 build/assets/<名字> 找
+        directory = std::filesystem::path(L"assets") / directory; // 直接运行 pet.exe 时仍按 build/assets/<角色名> 找
 
     Log logger;
+    PersonaCard persona = loadPersonaCard(directory);
     Graphic graphic("Lingban Pet", logger);
     if (graphic.getStatus() == false)
     {
@@ -131,18 +149,29 @@ int main()
     {
         return -1;
     }
+    Behavior behavior(logger, directory, anime.actions());
 
     GLFWwindow *window = graphic.getWindow();
-    const int side = graphic.getSize();
-    Chat chat(logger, session); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
+    const int width = graphic.getWidth();
+    const int height = graphic.getHeight();
+    Chat chat(logger, session, std::move(persona)); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
     Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
     if (dialog.getStatus() == false)
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
     }
+    else if (behavior.hasError())
+    {
+        dialog.appendNotice(L"桌宠：（behavior.conf 有误，使用默认行为）");
+    }
     // 托盘与进程托管都在 platform; 这里只保留 Esc 作为兜底退出
     Wander wander;
     wander.rest(std::chrono::steady_clock::now()); // 启动先站几秒再开始溜达
+    auto lastInteraction = std::chrono::steady_clock::now();
+    Chat::State lastChatState = chat.state();
+    bool lastDialogVisible = dialog.visible();
+    bool lastDragging = false;
+    auto nextConfigCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     bool dragging = false;
     double lastX = 0, lastY = 0;
     unsigned int shownFrame = 0;
@@ -153,12 +182,31 @@ int main()
     double pressX = 0, pressY = 0;
     auto pressStart = std::chrono::steady_clock::time_point{};
     auto lastClick = std::chrono::steady_clock::time_point{};
+    auto clickUntil = std::chrono::steady_clock::time_point{}; // 单击后 click 播到这个时刻
     while (graphic.shouldClose() == false)
     {
         auto now = std::chrono::steady_clock::now();
         if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) // 无边框窗口, 留一个退出方式
         {
             break;
+        }
+        if (now >= nextConfigCheck) // card.conf 约 1s 检查一次; 帧/窗口变化重启生效
+        {
+            nextConfigCheck = now + std::chrono::seconds(1);
+            if (anime.reloadConfig() == false)
+            {
+                logger.warning("Pet", "Config reload failed; keeping previous");
+                if (dialog.getStatus())
+                    dialog.appendNotice(L"桌宠：（配置有误，继续使用上一份）");
+            }
+            if (behavior.poll() && behavior.hasError())
+            {
+                logger.warning("Pet", "behavior.conf reload failed; keeping previous");
+                if (dialog.getStatus())
+                    dialog.appendNotice(behavior.active()
+                        ? L"桌宠：（behavior.conf 有误，继续使用上一份行为）"
+                        : L"桌宠：（behavior.conf 有误，使用默认行为）");
+            }
         }
 
         // 窗口只包住角色, 拖动 = 移动窗口; 窗口内坐标要换算回屏幕坐标再求增量
@@ -175,6 +223,7 @@ int main()
         {
             pressStart = now;
             pressX = screenX, pressY = screenY;
+            clickUntil = {}; // 新的一次按下, 上一次 click 收尾
         }
         else if (down == false && downBefore)
         {
@@ -182,6 +231,8 @@ int main()
             const double held = std::chrono::duration<double>(now - pressStart).count();
             if (moved < 4.0 && held < 0.25)
             {
+                clickUntil = now + std::chrono::milliseconds(
+                                         static_cast<long long>(std::llround(anime.actionMs("click"))));
                 if (std::chrono::duration<double>(now - lastClick).count() < 0.4)
                 {
                     dialog.toggle();
@@ -215,16 +266,17 @@ int main()
             GLFWmonitor *monitor = glfwGetPrimaryMonitor();
             int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
             glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, std::max(areaX, areaX + areaW - side));
-            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, std::max(areaY, areaY + areaH - side));
+            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, std::max(areaX, areaX + areaW - width));
+            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, std::max(areaY, areaY + areaH - height));
             glfwSetWindowPos(window, nextX, nextY);
             lastX = screenX, lastY = screenY;
         }
 
-        if (dragging == false && dialog.hovered()) // 鼠标停在桌宠或气泡上: 原地待机
+        const bool clicking = now < clickUntil; // 单击后把 click 完整播一轮
+        const bool hovered = dialog.hovered();
+        if (dragging == false && hovered) // 鼠标停在桌宠或气泡上: 原地待机
             wander.rest(now);
 
-        bool walking = dragging == false && wander.update(window, side);
         dialog.follow(); // 气泡和输入框跟着桌宠走
         chat.pump([&dialog](const Chat::Event &event) {
             switch (event.type)
@@ -245,8 +297,69 @@ int main()
                 break;
             }
         });
+        std::wstring notice;
+        if (chat.takeNotice(notice) && dialog.getStatus())
+            dialog.appendNotice(L"桌宠：（" + notice + L"）");
 
-        anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
+        const Chat::State chatState = chat.state();
+        if (chatState != lastChatState)
+        {
+            lastInteraction = now;
+            lastChatState = chatState;
+        }
+        const bool dialogVisible = dialog.visible();
+        if (dialogVisible != lastDialogVisible)
+        {
+            lastInteraction = now;
+            lastDialogVisible = dialogVisible;
+        }
+        if (dragging != lastDragging)
+        {
+            lastInteraction = now;
+            lastDragging = dragging;
+        }
+
+        bool walking = false;
+        std::string animation;
+        if (behavior.active())
+        {
+            BehaviorContext context;
+            context.dragging = dragging;
+            context.dialogVisible = dialogVisible;
+            context.dialogHovered = hovered;
+            context.chatState = chatState;
+            context.walking = wander.walking;
+            context.idle = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastInteraction);
+            const BehaviorDecision decision = behavior.tick(context);
+            if (dragging)
+            {
+                animation = "drag";
+                wander.stop();
+            }
+            else if (clicking)
+            {
+                animation = "click";
+                wander.stop();
+            }
+            else
+            {
+                const bool allowWander = decision.wander && hovered == false;
+                if (allowWander)
+                    walking = wander.update(window, width, height);
+                else
+                    wander.stop();
+                if (decision.animation.empty() == false)
+                    animation = decision.animation;
+                else
+                    animation = walking ? "walk" : "idle";
+            }
+        }
+        else
+        {
+            walking = dragging == false && clicking == false && wander.update(window, width, height);
+            animation = dragging ? "drag" : clicking ? "click" : walking ? "walk" : "idle";
+        }
+        anime.play(animation); // 拖动 > 单击 > 溜达 > 待机或 behavior.conf 指定的动作
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图
         const unsigned int frame = anime.update();
         if (frame != shownFrame || flip != shownFlip || anime.nextTexture() != shownNext || anime.mixFactor() != shownMix) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
@@ -260,7 +373,9 @@ int main()
             graphic.swapBuffers();
         }
         graphic.pollEvents();
-        std::this_thread::sleep_until(now + std::chrono::milliseconds(20));
+        const auto tick = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double, std::milli>(anime.tickMs()));
+        std::this_thread::sleep_until(now + tick);
     }
     return 0;
 }

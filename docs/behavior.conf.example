@@ -1,0 +1,49 @@
+# behavior.conf 示例：优先级规则表。
+# 条件键：dragging, dialog_visible, dialog_hovered, chat_waiting,
+#         chat_speaking, walking, idle_ms, has_animation。
+# 动作键：animation（动作目录名）, wander（是否允许自主漫游）。
+# 没有此文件时 pet 使用原有硬编码行为。
+
+# fish 角色行为：等待回复时思考，空闲时休息。
+[meta]
+version = 1
+
+[rule.drag]
+priority = 10
+dragging = true
+animation = drag
+
+[rule.chat_think]
+priority = 20
+chat_waiting = true
+has_animation = think
+animation = think
+
+[rule.chat_waiting]
+priority = 21
+chat_waiting = true
+animation = idle
+
+[rule.chat_speaking]
+priority = 30
+chat_speaking = true
+animation = idle
+
+[rule.dialog]
+priority = 40
+dialog_visible = true
+animation = idle
+
+[rule.hover]
+priority = 50
+dialog_hovered = true
+animation = rest
+
+[rule.wander]
+priority = 60
+idle_ms = 3000
+wander = true
+
+[rule.idle]
+priority = 100
+animation = rest

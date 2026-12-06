@@ -1,5 +1,5 @@
-// 无窗口自检: 扫端口 -> 发消息 -> 打印流式事件; 只用于开发验证, 不随应用分发
-// 用法: cmake --build build --target desktop_pet_chat_check 后运行
+// 无窗口自检: 扫端口 -> 发消息 -> 打印流式事件; 只用于开发验证, 仅 Debug 构建生成, 不随应用分发
+// 用法: cmake --preset debug 后 cmake --build --preset debug --target desktop_pet_chat_check
 //       build\chat_check.exe send 25 3 (先起后端)
 #include "include/chat.hpp"
 #define WIN32_LEAN_AND_MEAN

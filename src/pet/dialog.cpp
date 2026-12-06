@@ -494,6 +494,11 @@ bool Dialog::hovered()
     return hit == petWindow || hit == inputWindow || hit == bubbleWindow;
 }
 
+bool Dialog::visible() const
+{
+    return inputWindow != nullptr && IsWindowVisible(inputWindow) != FALSE;
+}
+
 void Dialog::replyChunk(const std::wstring &text)
 {
     if (bubbleEdit == nullptr || text.empty())
@@ -516,5 +521,4 @@ void Dialog::appendNotice(const std::wstring &text)
     if (bubbleEdit == nullptr)
         return;
     notifyLine(text);
-}
-
+}

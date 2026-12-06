@@ -1,7 +1,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#include "process.hpp"
+#include "include/process.hpp"
 
 Process::~Process()
 {
@@ -122,4 +122,9 @@ int freePort()
     }
     WSACleanup();
     return result;
+}
+
+std::wstring quotePath(const std::filesystem::path &path)
+{
+    return L"\"" + path.wstring() + L"\"";
 }

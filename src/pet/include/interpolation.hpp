@@ -15,7 +15,7 @@ struct Sample
     float mix      = 0.0f; // b 的权重 0..1, 已量化
 };
 
-constexpr int defaultSteps = 0; // 默认不插: 交叉淡化遇到帧间位移就是重影, 需要时在 animation.conf 里开
+constexpr int defaultSteps = 0; // 默认不插: 交叉淡化遇到帧间位移就是重影, 需要时在 card.conf 里开
 constexpr int maxSteps     = 8; // 配错时的上限, 免得显存被 9 倍撑爆
 
 int clampSteps(int steps);

@@ -165,3 +165,26 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 | Rust sidecar 进程 | 约 1 周 | 多进程编排落在“进程管理仍待约定”的未决范围，启动/退出协调与打包复杂度上升 |
 
 保留条件：若后续目标变为跨平台，或明确要单语言实现，应重新评估并优先按「整体 Rust」立项，不做“仅网络层 FFI”的折中。
+
+## 2026-12-06 人格切换接口确认
+
+用户确认新增本机 HTTP 控制面端点 `GET /persona` 与 `POST /persona`，用于查询和运行时切换人格。该接口与本机回环绑定，并拒绝带 `Origin` 的请求（规则与 `/shutdown` 一致）。
+
+- `GET /persona`：服务就绪时返回 `200` `{"persona_id","persona_version"}`，未就绪返回 `503`。
+- `POST /persona`：请求体为 JSON 对象，必须且只能包含 `id`、`version`、`system_prompt` 三个字符串字段。`id` / `version` 匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` 且不含控制字符；`system_prompt` 去除首尾空白后非空、不含 NUL、有效 UTF-8、不超过 256 KiB，并通过现有 `ContextBudget` 校验。请求体上限 512 KiB。
+- 状态码：带 `Origin` 返回 `403`；未就绪 `503`；有在途对话请求 `409`；请求体超过 512 KiB `413`；JSON/字段/格式非法 `400`；提示词超出上下文预算 `422`。
+- 切换成功后返回 `200` `{"status":"ok","persona_id","persona_version","sessions_cleared"}`；清空全部内存会话并更新会话存储的人格，后续新会话及现有 WebSocket 连接的下一条 `user_message` 使用新人格。
+- 人格仅在当前服务进程内有效，服务重启后恢复内置“灵伴”人格；本次不做持久化。
+- 与 `/shutdown` 类似，`GET/POST /persona` 仅在通过 `python -m ai_service` 启动时可用：`app.state.control_enabled` 默认 `False`，由 `__main__.py` 设为 `True`；外部 uvicorn 直接加载 `ai_service.app:app` 时返回 `503`。
+- 该接口属于 HTTP 控制面，不属于 WebSocket 消息协议；不修改通信协议 v0.1 与会话结构。人格持久化、额外鉴权等后续事项另行确认。
+
+## 2026-12-06 角色卡 persona.md 预置确认
+
+用户确认：`$BUILD$/assets/<角色>/persona.md` 作为角色卡，由 pet 在第一条用户消息前通过已确认的 `GET/POST /persona` 预置到 ai-service；不修改 WebSocket 协议 v0.1、会话结构或 platform 生命周期。
+
+- 角色卡为 UTF-8，不超过 256 KiB；整个文件作为 system prompt，情绪标记等全局输出约定写入每个 persona.md，服务不追加。
+- pet 生成合法 ASCII 标识：`id` 来自角色目录、`version` 来自 persona.md 内容；同一 id/version 不重复切换，避免普通重连清空会话。
+- 缺失 persona.md 时使用 `src/ai_service/resources/persona/default.md`；该文件只声明默认桌宠身份及必要的全局输出约定，pet 在构建期生成同源默认卡（`lingban/1`）。
+- 角色卡非法、服务不支持 `/persona`、或服务返回 `400/413/422` 时，pet 不建立对话并在气泡提示；`503/409` 或网络错误退避重试，连续失败后提示。
+- 人格仍只在服务进程内有效；服务重启后恢复 default.md，pet 重连时自动重新预置。
+- 修改 default.md 后需重新构建 pet（CMake 重新生成默认卡）；旧服务进程仍在运行时需重启服务。修改 persona.md 后需重启 pet 生效，当前不做热重载。

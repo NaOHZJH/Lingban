@@ -31,12 +31,50 @@ if(WIN32
 endif()
 
 # C 用于 GLFW/glad，C++ 用于 pet 与通信库。也可以直接指定工具链：
-#   cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+# cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 project(desktop_pet LANGUAGES C CXX)
+
+# 单配置生成器（Ninja）未指定时默认 Release；多配置生成器由用户选择配置。
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+  message(STATUS "No build type specified; defaulting to Release")
+endif()
 
 option(DESKTOP_PET_BUILD_PET "Build the GLFW desktop pet host" ON)
 option(DESKTOP_PET_BUILD_CLIENT "Build the C++ client libraries, CLI and tests" ON)
 option(DESKTOP_PET_BUILD_PLATFORM "Build the platform host (tray, settings, child processes)" ON)
+option(DESKTOP_PET_BUILD_TESTS "Build C++ tests (Debug only)" ON)
+
+# Windows 可执行文件资源: 图标 + 版本信息
+if(WIN32)
+  enable_language(RC)
+  set(DESKTOP_PET_RC_FILE "${CMAKE_SOURCE_DIR}/resources/lingban.rc")
+endif()
+
+# 单配置: 只有 Debug 生成测试/自检目标。
+# 多配置 VS: 目标必须存在, 用 EXCLUDE_FROM_DEFAULT_BUILD_<CONFIG> 排除非 Debug 配置。
+string(TOLOWER "${CMAKE_BUILD_TYPE}" DESKTOP_PET_BUILD_TYPE_LOWER)
+set(DESKTOP_PET_DEBUG_TARGETS OFF)
+if(CMAKE_CONFIGURATION_TYPES)
+  if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    set(DESKTOP_PET_DEBUG_TARGETS ON)
+  else()
+    message(STATUS "Multi-config generator is not Visual Studio; tests disabled")
+  endif()
+elseif(DESKTOP_PET_BUILD_TYPE_LOWER STREQUAL "debug")
+  set(DESKTOP_PET_DEBUG_TARGETS ON)
+endif()
+
+set(DESKTOP_PET_TESTS_ENABLED OFF)
+if(DESKTOP_PET_BUILD_TESTS AND DESKTOP_PET_DEBUG_TARGETS)
+  set(DESKTOP_PET_TESTS_ENABLED ON)
+elseif(DESKTOP_PET_BUILD_TESTS)
+  message(STATUS "Tests are only built in Debug; skipping test targets")
+endif()
+
+# 始终生成测试元数据：共享 build/ 时用它覆盖上一次 Debug 留下的 CTest 条目；
+# 实际测试目标由上面的 DEBUG_TARGETS/TESTS_ENABLED 决定。
+enable_testing()
 
 # 产品入口按 GUI 子系统链接: 直接运行时不再弹控制台窗口。入口函数仍是 main(),
 # 所以 MSVC/clang 要显式指定 mainCRTStartup; MinGW 的 -mwindows 自带 WinMain 包装。
@@ -54,6 +92,21 @@ function(desktop_pet_gui_app target)
   endif()
 endfunction()
 
+# Visual Studio 多配置: 让目标只参与 Debug 的解决方案默认构建。
+# 其他生成器 / 单配置由 DESKTOP_PET_DEBUG_TARGETS 在创建目标前决定。
+function(desktop_pet_exclude_non_debug_configs target)
+  if(NOT CMAKE_CONFIGURATION_TYPES OR NOT CMAKE_GENERATOR MATCHES "Visual Studio")
+    return()
+  endif()
+  foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+    string(TOUPPER "${config}" config_upper)
+    if(NOT config_upper STREQUAL "DEBUG")
+      set_target_properties(${target} PROPERTIES
+                            EXCLUDE_FROM_DEFAULT_BUILD_${config_upper} TRUE)
+    endif()
+  endforeach()
+endfunction()
+
 if(DESKTOP_PET_BUILD_PET AND NOT DESKTOP_PET_BUILD_CLIENT)
   # pet 链接 client 的网络与控制器，关掉客户端就编不出 pet
   message(STATUS "pet needs the client library, enabling DESKTOP_PET_BUILD_CLIENT")
@@ -61,7 +114,6 @@ if(DESKTOP_PET_BUILD_PET AND NOT DESKTOP_PET_BUILD_CLIENT)
 endif()
 
 if(DESKTOP_PET_BUILD_CLIENT)
-  enable_testing()
   add_subdirectory(src/client)
 endif()
 
@@ -70,5 +122,46 @@ if(DESKTOP_PET_BUILD_PET)
 endif()
 
 if(DESKTOP_PET_BUILD_PLATFORM)
-  add_subdirectory(src/platform)
+  # 统一入口: 托盘、设置界面, 并用 CreateProcessW 托管 ai_service 与 pet
+  set(DESKTOP_PET_PLATFORM_DIR "${CMAKE_SOURCE_DIR}/src/platform")
+  add_executable(desktop_pet_platform
+                 "${DESKTOP_PET_PLATFORM_DIR}/platform.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/process.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/service.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/settings.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/settings_window.cpp"
+                 "${DESKTOP_PET_PLATFORM_DIR}/tray.cpp")
+  desktop_pet_gui_app(desktop_pet_platform) # 无控制台窗口
+  if(WIN32)
+    target_sources(desktop_pet_platform PRIVATE "${DESKTOP_PET_RC_FILE}")
+    # rc 里的 ico 是相对路径, 编译器在 build 目录下执行
+    target_include_directories(desktop_pet_platform PRIVATE "${CMAKE_SOURCE_DIR}/resources")
+  endif()
+  target_include_directories(desktop_pet_platform PRIVATE "${DESKTOP_PET_PLATFORM_DIR}"
+                                                          "${CMAKE_SOURCE_DIR}/src/pet/include"
+                                                          "${CMAKE_SOURCE_DIR}/third_party")
+  target_compile_features(desktop_pet_platform PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(desktop_pet_platform PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+  endif()
+  target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log user32 gdi32 shell32 ole32 ws2_32
+                                               winhttp)
+  set_target_properties(desktop_pet_platform PROPERTIES OUTPUT_NAME platform
+                        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build")
+
+  if(DESKTOP_PET_TESTS_ENABLED)
+    # 只测设置读写与目录扫描, 不建窗口
+    add_executable(settings_tests "${DESKTOP_PET_PLATFORM_DIR}/tests/settings_tests.cpp"
+                                  "${DESKTOP_PET_PLATFORM_DIR}/settings.cpp")
+    target_include_directories(settings_tests PRIVATE "${DESKTOP_PET_PLATFORM_DIR}"
+                                                      "${CMAKE_SOURCE_DIR}/third_party")
+    target_compile_features(settings_tests PRIVATE cxx_std_20)
+    if(MSVC)
+      target_compile_options(settings_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+    endif()
+    target_link_libraries(settings_tests PRIVATE shell32 ole32)
+    desktop_pet_exclude_non_debug_configs(settings_tests)
+    add_test(NAME settings_tests COMMAND settings_tests)
+    set_tests_properties(settings_tests PROPERTIES CONFIGURATIONS Debug)
+  endif()
 endif()

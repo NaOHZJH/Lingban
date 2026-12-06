@@ -1,4 +1,4 @@
-#include "settings.hpp"
+#include "include/settings.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -240,7 +240,7 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
 bool isPetDirectory(const std::filesystem::path &directory)
 {
     std::error_code ec;
-    for (const auto &action : std::filesystem::directory_iterator(directory, ec))
+    for (const auto &action : std::filesystem::directory_iterator(directory / L"appearance", ec))
     {
         if (action.is_directory() == false)
             continue;

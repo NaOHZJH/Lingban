@@ -94,8 +94,17 @@ namespace
     }
 } // namespace
 
-Chat::Chat(Log &logger, std::string session) : logger(logger), sessionId(std::move(session))
+Chat::Chat(Log &logger, std::string session, std::optional<PersonaCard> persona)
+    : logger(logger), sessionId(std::move(session)), persona(std::move(persona))
 {
+    if (this->persona && this->persona->state == PersonaCard::State::kInvalid)
+    {
+        logger.error("Chat", "persona invalid: " + this->persona->error);
+        setNotice(L"角色卡不可用：" + utf16FromUtf8(this->persona->error) + L"，暂不连接 AI");
+        return;
+    }
+    if (this->persona && this->persona->fromDefault)
+        logger.info("Chat", "persona.md not found; using built-in default.md");
     startScan();
 }
 
@@ -118,7 +127,10 @@ SendResult Chat::send(const std::wstring &text)
     const std::string utf8 = utf8FromWide(text);
     if (utf8.empty())
         return SendResult::kInvalid;
-    return controller->SendText(utf8) ? SendResult::kSent : SendResult::kInvalid;
+    const bool sent = controller->SendText(utf8);
+    if (sent)
+        state_ = State::kWaiting;
+    return sent ? SendResult::kSent : SendResult::kInvalid;
 }
 
 bool Chat::connected() const
@@ -152,17 +164,21 @@ void Chat::pump(const Handler &handler)
         switch (event.type)
         {
         case desktop_pet::client::ControllerEvent::Type::kTextDelta:
+            state_ = State::kSpeaking;
             text += utf16FromUtf8(event.text);
             continue;
         case desktop_pet::client::ControllerEvent::Type::kDone:
+            state_ = State::kIdle;
             flush();
             handler(Event{Event::Type::kDone, {}});
             break;
         case desktop_pet::client::ControllerEvent::Type::kError:
+            state_ = State::kIdle;
             flush();
             handler(Event{Event::Type::kError, utf16FromUtf8(event.error_message)});
             break;
         case desktop_pet::client::ControllerEvent::Type::kDisconnected:
+            state_ = State::kIdle;
             lost = true;
             break;
         case desktop_pet::client::ControllerEvent::Type::kConnected:
@@ -204,6 +220,7 @@ void Chat::scanLoop()
 {
     using namespace desktop_pet::client;
     logger.info("Chat", "Scanning 127.0.0.1:" + std::to_string(firstPort) + "-" + std::to_string(lastPort));
+    int deferred = 0;
     while (stop == false)
     {
         for (const int port : listeningPorts(probeTimeout))
@@ -221,6 +238,40 @@ void Chat::scanLoop()
                 candidate->events().WaitPop(event, attemptTimeout) && event.type == BackendEvent::Type::kConnected;
             if (connected == false)
                 continue; // 在监听但不是我们的服务, candidate 析构时自己收尾
+            if (persona && persona->state == PersonaCard::State::kReady)
+            {
+                int cleared = 0;
+                std::string detail;
+                const auto result = applyPersona(port, *persona, cleared, detail);
+                if (result == PersonaApplyResult::kApplied)
+                {
+                    logger.info("Chat", "persona ready id=" + persona->id + " version=" + persona->version +
+                        (cleared > 0 ? " sessions_cleared=" + std::to_string(cleared) : ""));
+                    deferred = 0;
+                }
+                else if (result == PersonaApplyResult::kNoControl)
+                {
+                    setNotice(L"AI 服务不支持人格控制面，暂不连接");
+                    logger.error("Chat", "persona control unavailable: " + detail);
+                    return;
+                }
+                else if (result == PersonaApplyResult::kRejected)
+                {
+                    setNotice(L"角色卡被 AI 服务拒绝：" + utf16FromUtf8(detail) + L"。请修改 persona.md 后重启桌宠");
+                    logger.error("Chat", "persona rejected: " + detail);
+                    return;
+                }
+                else
+                {
+                    logger.warning("Chat", "persona apply deferred: " + detail);
+                    if (++deferred >= 10)
+                    {
+                        setNotice(L"角色卡预置失败：" + utf16FromUtf8(detail) + L"。请检查 AI 服务后重启桌宠");
+                        return;
+                    }
+                    continue;
+                }
+            }
             candidate->events().Push(event, true); // 留给主线程喂 controller
             {
                 std::lock_guard<std::mutex> lock(handoffMutex);
@@ -258,7 +309,23 @@ void Chat::adopt()
 
 void Chat::dropConnection()
 {
+    state_ = State::kIdle;
     controller.reset();
     backend.reset();
 }
 
+void Chat::setNotice(std::wstring text)
+{
+    std::lock_guard<std::mutex> lock(noticeMutex);
+    notice = std::move(text);
+}
+
+bool Chat::takeNotice(std::wstring &out)
+{
+    std::lock_guard<std::mutex> lock(noticeMutex);
+    if (notice.empty())
+        return false;
+    out = std::move(notice);
+    notice.clear();
+    return true;
+}

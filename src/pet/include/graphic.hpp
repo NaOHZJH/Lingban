@@ -10,7 +10,8 @@ private:
     GLFWwindow *window = nullptr;
     bool status = true;
     bool glReady = false;
-    int side = 0; // 窗口边长(屏幕坐标), 窗口只包住角色
+    int width = 0;  // 窗口尺寸(屏幕坐标)
+    int height = 0;
 
     unsigned int program = 0;
     unsigned int vao = 0;
@@ -26,6 +27,7 @@ public:
     void draw(unsigned int texture, unsigned int next = 0, float mix = 0.0f, bool flip = false);
     unsigned int blendTexture(unsigned int a, unsigned int b, float mix); // 预乘 alpha 线性混合, 烘焙中间帧用
     void swapBuffers();
+    void resize(int logicalWidth, int logicalHeight, double scale); // card.conf 的 [window], 仅启动时应用
     void pollEvents()
     {
         glfwPollEvents();
@@ -38,6 +40,7 @@ public:
 public:
     GLFWwindow *getWindow() { return window; }
     const GLFWmonitor *getMonitor() { return glfwGetPrimaryMonitor(); }
-    int getSize() { return side; }
+    int getWidth() const { return width; }
+    int getHeight() const { return height; }
     bool getStatus() { return status; }
 };

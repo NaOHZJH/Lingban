@@ -1,4 +1,5 @@
-#include "tray.hpp"
+#include "include/tray.hpp"
+#include "resource.h"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -81,7 +82,9 @@ Tray::Tray(Log &logger, std::function<void()> onSettings, std::function<void()> 
     icon.uID = trayId;
     icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     icon.uCallbackMessage = TRAY_CALLBACK;
-    icon.hIcon = LoadIconA(nullptr, IDI_APPLICATION); // shortcut: 图标先用系统默认, 要做角色帧图标再换
+    icon.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_ICON1)); // 内嵌图标见 resources/lingban.rc
+    if (icon.hIcon == nullptr)
+        icon.hIcon = LoadIconA(nullptr, IDI_APPLICATION); // 旧 exe 没有资源时退回系统默认
     lstrcpynW(icon.szTip, L"灵伴", ARRAYSIZE(icon.szTip));
     if (Shell_NotifyIconW(NIM_ADD, &icon) == FALSE)
     {

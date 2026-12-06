@@ -1,4 +1,5 @@
-#include "settings_window.hpp"
+#include "include/settings_window.hpp"
+#include "resource.h"
 
 #include <shlobj.h>
 
@@ -85,6 +86,13 @@ bool SettingsWindow::create()
     cls.lpszClassName = WINDOW_CLASS;
     cls.hCursor = LoadCursorA(nullptr, IDC_ARROW); // 窗口类没有定义 UNICODE, IDC_ARROW 是窄宏
     cls.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    // 内嵌图标见 resources/lingban.rc; 资源缺失时保持系统默认
+    cls.hIcon = static_cast<HICON>(LoadImageW(cls.hInstance, MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
+                                              GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+                                              LR_DEFAULTCOLOR | LR_SHARED));
+    cls.hIconSm = static_cast<HICON>(LoadImageW(cls.hInstance, MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
+                                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                                LR_DEFAULTCOLOR | LR_SHARED));
     if (RegisterClassExW(&cls) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
     {
         logger.error("Settings", "RegisterClassEx failed: " + std::to_string(GetLastError()));
@@ -222,7 +230,7 @@ void SettingsWindow::browsePet()
 {
     BROWSEINFOW info{};
     info.hwndOwner = window;
-    info.lpszTitle = L"选择桌宠文件夹（需要包含 idle、walk 等动作子目录）";
+    info.lpszTitle = L"选择桌宠角色文件夹（需要包含 appearance\\idle 等动作子目录）";
     info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     PIDLIST_ABSOLUTE item = SHBrowseForFolderW(&info);
     if (item == nullptr)
@@ -236,7 +244,7 @@ void SettingsWindow::browsePet()
     const std::filesystem::path chosen = std::filesystem::path(path).lexically_normal();
     if (isPetDirectory(chosen) == false)
     {
-        MessageBoxW(window, L"这个文件夹里没有动作子目录（例如 idle\\frame_00.png）。", L"不是桌宠素材",
+        MessageBoxW(window, L"这个文件夹里没有 appearance\\idle 之类的动作子目录。", L"不是桌宠素材",
                     MB_ICONWARNING);
         return;
     }

@@ -44,7 +44,7 @@ SettingsPaths resolvePaths();
 Settings load(const SettingsPaths &paths);
 bool save(const SettingsPaths &paths, const Settings &settings, std::wstring &error);
 
-// 素材目录的判据: 至少一个动作子目录里有 png, 与 Anime 的读取规则一致
+// 素材目录的判据: appearance/<动作> 里至少有一张 png, 与 Anime 的读取规则一致
 bool isPetDirectory(const std::filesystem::path &directory);
 std::vector<std::filesystem::path> petDirectories(const std::filesystem::path &assetsDirectory, const Settings &settings);
 

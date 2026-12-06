@@ -1,11 +1,17 @@
 add_executable(protocol_tests protocol_tests.cpp)
 target_link_libraries(protocol_tests PRIVATE desktop_pet::client_protocol)
+desktop_pet_exclude_non_debug_configs(protocol_tests)
 add_test(NAME protocol_tests COMMAND protocol_tests)
+set_tests_properties(protocol_tests PROPERTIES CONFIGURATIONS Debug)
 
 add_executable(controller_tests controller_tests.cpp)
 target_link_libraries(controller_tests PRIVATE desktop_pet::client_network)
+desktop_pet_exclude_non_debug_configs(controller_tests)
 add_test(NAME controller_tests COMMAND controller_tests)
+set_tests_properties(controller_tests PROPERTIES CONFIGURATIONS Debug)
 
 add_executable(event_queue_tests event_queue_tests.cpp)
 target_link_libraries(event_queue_tests PRIVATE desktop_pet::client_network)
+desktop_pet_exclude_non_debug_configs(event_queue_tests)
 add_test(NAME event_queue_tests COMMAND event_queue_tests)
+set_tests_properties(event_queue_tests PROPERTIES CONFIGURATIONS Debug)
