@@ -38,6 +38,7 @@ public:
     bool has(const std::string &action) const;
     std::vector<std::string> actions() const;
     unsigned int update();                // 按时间取当前帧贴图, 没有动作时返回 0
+    unsigned int update(double elapsedMs); // 按指定相位取帧: 走路改成距离驱动后用它
     bool reloadConfig();                  // card.conf 变化时重读; false = 有 Error, 保留旧值
     unsigned int nextTexture() const { return sample.b; }
     float mixFactor() const { return sample.mix; }
