@@ -206,4 +206,13 @@ unsigned int Anime::update()
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - clipStart);
     sample = interpolation::sample(*current, frameMs, static_cast<double>(elapsed.count()), steps);
     return sample.a;
+}
+
+double Anime::actionMs(const std::string &action) const
+{
+    const auto clip = clips.find(action);
+    const auto duration = durations.find(action);
+    if (clip == clips.end() || duration == durations.end())
+        return 0.0;
+    return duration->second * static_cast<double>(clip->second.size()); // 烘焙后帧多、单帧短, 总长不变
 }

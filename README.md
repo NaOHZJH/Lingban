@@ -366,7 +366,7 @@ frame_ms = 250     # 与 fps 二选一；同时出现时 frame_ms 优先
 - 条件键：`dragging`、`dialog_visible`、`dialog_hovered`、`chat_waiting`、`chat_speaking`、`walking`（bool，上一帧是否在漫游；`false` 表示取反）、`idle_ms`（距上次拖动/对话/聊天活动至少 N 毫秒）、`has_animation`（动作目录存在）。
 - 动作键：`animation`（动作名，缺失或不存在时回退 `idle`）、`wander`（是否允许现有自主漫游，默认 `false`）。
 - 动作名必须与 `appearance/<动作>` 目录名一致。
-- 拖动始终强制 `drag` 并停止漫游；悬停始终停止漫游，规则只决定悬停时的动画。
+- 拖动始终强制 `drag` 并停止漫游；单击（松开时位移 < 4px、按住 < 0.25s）后完整播放一轮 `click`（素材存在时）再恢复规则；悬停始终停止漫游，规则只决定悬停时的动画。
 - 无 behavior.conf 走 legacy；初始无效回退 legacy；热重载失败保留上一份；文件删除后回退 legacy。
 - 首版不包含 `chance` / `duration_ms` / `cooldown_ms` 等一次性动作；`eat` / `happy` 这类定时动作留到后续版本。
 
@@ -413,3 +413,8 @@ animation = idle
   TOML 跨语言测试命令：
   .venv\Scripts\python.exe src/platform/tests/test_settings_interop.py build/settings_tests.exe。
   GUI 手动验收与正式只读安装环境验收仍属于后续阶段。
+
+## 源码文档（2026-12-06）
+
+`src/` 的代码级结构与实现细节——构建/产物、进程架构、`client`/`pet`/`platform`/`ai_service` 各模块、配置与数据、关键流程、测试矩阵、已知限制——见 [docs/源码结构与实现说明.md](docs/源码结构与实现说明.md)。
+

@@ -35,7 +35,7 @@ namespace
         return out;
     }
 
-    const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久才算拖动, 单击不闪 drag 姿势
+    const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久就算拖动; 松开时的单击判定另看位移和时长
 
     // 无人操作时自己溜达: 待机几秒 -> 缓动走向随机目标 -> 再待机
     struct Wander
@@ -182,6 +182,7 @@ int main()
     double pressX = 0, pressY = 0;
     auto pressStart = std::chrono::steady_clock::time_point{};
     auto lastClick = std::chrono::steady_clock::time_point{};
+    auto clickUntil = std::chrono::steady_clock::time_point{}; // 单击后 click 播到这个时刻
     while (graphic.shouldClose() == false)
     {
         auto now = std::chrono::steady_clock::now();
@@ -222,6 +223,7 @@ int main()
         {
             pressStart = now;
             pressX = screenX, pressY = screenY;
+            clickUntil = {}; // 新的一次按下, 上一次 click 收尾
         }
         else if (down == false && downBefore)
         {
@@ -229,6 +231,8 @@ int main()
             const double held = std::chrono::duration<double>(now - pressStart).count();
             if (moved < 4.0 && held < 0.25)
             {
+                clickUntil = now + std::chrono::milliseconds(
+                                         static_cast<long long>(std::llround(anime.actionMs("click"))));
                 if (std::chrono::duration<double>(now - lastClick).count() < 0.4)
                 {
                     dialog.toggle();
@@ -268,6 +272,7 @@ int main()
             lastX = screenX, lastY = screenY;
         }
 
+        const bool clicking = now < clickUntil; // 单击后把 click 完整播一轮
         const bool hovered = dialog.hovered();
         if (dragging == false && hovered) // 鼠标停在桌宠或气泡上: 原地待机
             wander.rest(now);
@@ -331,6 +336,11 @@ int main()
                 animation = "drag";
                 wander.stop();
             }
+            else if (clicking)
+            {
+                animation = "click";
+                wander.stop();
+            }
             else
             {
                 const bool allowWander = decision.wander && hovered == false;
@@ -346,10 +356,10 @@ int main()
         }
         else
         {
-            walking = dragging == false && wander.update(window, width, height);
-            animation = dragging ? "drag" : walking ? "walk" : "idle";
+            walking = dragging == false && clicking == false && wander.update(window, width, height);
+            animation = dragging ? "drag" : clicking ? "click" : walking ? "walk" : "idle";
         }
-        anime.play(animation); // 拖动 > 溜达 > 待机或 behavior.conf 指定的动作
+        anime.play(animation); // 拖动 > 单击 > 溜达 > 待机或 behavior.conf 指定的动作
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图
         const unsigned int frame = anime.update();
         if (frame != shownFrame || flip != shownFlip || anime.nextTexture() != shownNext || anime.mixFactor() != shownMix) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
