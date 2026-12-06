@@ -103,6 +103,12 @@ int main()
             startPet();
     });
 
+    // 未配置密钥时服务必然起不来, 先提示再进设置, 免得用户以为程序坏了
+    if (settings.apiKey.empty() && settings.apiKeyEnv.empty() &&
+        MessageBoxW(nullptr, L"尚未设置 API Key，AI 服务将无法启动。是否现在打开设置？", L"灵伴",
+                    MB_OKCANCEL | MB_ICONINFORMATION) == IDOK)
+        window.open();
+
     Tray tray(logger, [&] { window.open(); }, [&] { quit = true; });
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
