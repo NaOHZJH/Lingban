@@ -6,7 +6,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ai_service.config import ConfigurationError
-from ai_service.core.persona import load_persona
+from ai_service.core.persona import (
+    MAX_PERSONA_PROMPT_BYTES,
+    PersonaValidationError,
+    load_persona,
+    make_persona,
+)
 from ai_service.core.sessions import SessionCapacityError, SessionStore
 
 
@@ -122,6 +127,19 @@ class SessionStoreTest(unittest.TestCase):
         self.assertIsNone(session.active_request_id)
         self.assertIn("req_1", session.used_request_ids)
 
+    def test_set_persona_clears_sessions_and_updates_new_sessions(self) -> None:
+        store = make_store(self.clock)
+        store.create("sess_1")
+        store.create("sess_2")
+
+        cleared = store.set_persona("custom-persona", "2.0")
+
+        self.assertEqual(cleared, 2)
+        self.assertEqual(len(store), 0)
+        session = store.create("sess_3")
+        self.assertEqual(session.persona_id, "custom-persona")
+        self.assertEqual(session.persona_version, "2.0")
+
 
 class PersonaTest(unittest.TestCase):
     def test_load_persona(self) -> None:
@@ -135,6 +153,36 @@ class PersonaTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaises(ConfigurationError):
                 load_persona(Path(temporary))
+
+    def test_make_persona_valid_strips_prompt(self) -> None:
+        persona = make_persona("my.persona_1", "v2-rc.1", "  新的人格正文 \n")
+        self.assertEqual(persona.persona_id, "my.persona_1")
+        self.assertEqual(persona.version, "v2-rc.1")
+        self.assertEqual(persona.system_prompt, "新的人格正文")
+
+    def test_make_persona_rejects_invalid_fields(self) -> None:
+        secret = "机密人格正文"
+        cases = [
+            (123, "1", secret),
+            ("persona", 1, secret),
+            ("persona", "1", 123),
+            ("", "1", secret),
+            ("_leading", "1", secret),
+            ("bad id", "1", secret),
+            ("a" * 65, "1", secret),
+            ("persona", "", secret),
+            ("persona", "-bad", secret),
+            ("persona", "v" * 65, secret),
+            ("persona", "1", "   "),
+            ("persona", "1", secret + "\x00"),
+            ("persona", "1", "\ud800"),
+            ("persona", "1", "a" * (MAX_PERSONA_PROMPT_BYTES + 1)),
+        ]
+        for persona_id, version, prompt in cases:
+            with self.subTest(persona_id=persona_id, version=version):
+                with self.assertRaises(PersonaValidationError) as caught:
+                    make_persona(persona_id, version, prompt)
+                self.assertNotIn(secret, str(caught.exception))
 
 
 if __name__ == "__main__":

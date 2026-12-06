@@ -40,6 +40,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     llm = MockLLM() if args.mock else None
     app = create_app(paths, llm=llm)
+    # 仅本进程入口启用 HTTP 控制面；外部 uvicorn 直接加载 app 时保持禁用
+    app.state.control_enabled = True
     # 显式持有 Server，供 /shutdown 端点置位 should_exit 触发优雅关闭。
     server = uvicorn.Server(
         uvicorn.Config(

@@ -114,6 +114,10 @@ Python AI 服务与 C++ 客户端通过 WebSocket 交换 JSON（客户端使用 
 - `done.status` 仅 `completed` 或 `cancelled`；失败只发送 `error`，不追加 `done`。
 - `retryable` 为 `true` 的错误码：`SESSION_BUSY`、`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`RATE_LIMITED`、`INTERNAL_ERROR`；其余为 `false`。
 
+### 人格切换（HTTP 控制面，2026-12-06）
+
+人格切换通过本机 HTTP 接口 `GET /persona` / `POST /persona` 完成，属于服务端控制面，不属于 WebSocket 消息协议。该接口不新增、不修改本文 v0.1 的任何消息类型、字段或语义；WebSocket 仍只承载 `user_message`、`text_delta`、`emotion`、`done`、`error`、`cancel`。切换成功后服务端清空内存会话并更新后续会话的人格，客户端无需改动协议实现。
+
 ## 仍待确认
 
 - WebSocket 监听范围建议为 `127.0.0.1`；端口分配与发现、鉴权、连接归属另行约定；C++ 通信模块直连 Python 后端已确认。会话 ID 不是访问凭证。

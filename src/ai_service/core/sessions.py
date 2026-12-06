@@ -154,6 +154,18 @@ class SessionStore:
             session.active_request_id = None
         session.updated_at = self._clock()
 
+    def set_persona(self, persona_id: str, persona_version: str) -> int:
+        """切换后续新会话的人格并清空全部内存会话。
+
+        调用方需确保当前没有在途请求（例如在锁内检查后再调用）。
+        返回清空前的会话数。
+        """
+        cleared = len(self._sessions)
+        self._persona_id = persona_id
+        self._persona_version = persona_version
+        self._sessions.clear()
+        return cleared
+
     def clear(self) -> None:
         """清空全部会话（服务关闭时调用）。"""
         self._sessions.clear()
