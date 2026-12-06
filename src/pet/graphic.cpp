@@ -1,5 +1,7 @@
 #include "include/graphic.hpp"
 #include <glad/glad.h>
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -141,8 +143,9 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     GLFWmonitor *monitor = glfwGetPrimaryMonitor();
     int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
     glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-    side = areaH * 0.20; // 与原先一致: 屏幕高度 20%
-    window = glfwCreateWindow(side, side, title, nullptr, nullptr);
+    const int side = areaH * 0.20; // 与原先一致: 屏幕高度 20%
+    width = height = side;
+    window = glfwCreateWindow(width, height, title, nullptr, nullptr);
     if (window == nullptr)
     {
         logger.error("Graphic", "Failed to create GLFW window");
@@ -150,7 +153,7 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
         status = false;
         return;
     }
-    glfwSetWindowPos(window, areaX + areaW - side - 20, areaY + areaH - side - 20); // 初始右下角
+    glfwSetWindowPos(window, areaX + areaW - width - 20, areaY + areaH - height - 20); // 初始右下角
     // 桌宠只在托盘留入口: 去掉 GLFW 默认的 WS_EX_APPWINDOW 换成 WS_EX_TOOLWINDOW,
     // 任务栏和 Alt+Tab 都不再出现图标
     HWND hwnd = glfwGetWin32Window(window);
@@ -249,6 +252,36 @@ Graphic::~Graphic()
     if (window != nullptr)
         glfwDestroyWindow(window);
     glfwTerminate();
+}
+
+void Graphic::resize(int logicalWidth, int logicalHeight, double scale)
+{
+    if (window == nullptr || logicalWidth <= 0 || logicalHeight <= 0 || scale <= 0.0)
+        return;
+
+    float xscale = 1.0f;
+    float yscale = 1.0f;
+    glfwGetWindowContentScale(window, &xscale, &yscale); // 高 DPI: 逻辑像素 * scale * dpi
+    const int nextWidth =
+        std::max(1, static_cast<int>(std::lround(logicalWidth * scale * xscale)));
+    const int nextHeight =
+        std::max(1, static_cast<int>(std::lround(logicalHeight * scale * yscale)));
+    glfwSetWindowSize(window, nextWidth, nextHeight);
+    width = nextWidth;
+    height = nextHeight; // shortcut: 不做 letterbox, 宽高比需与素材帧一致; 需要混合比例时再改 draw
+
+    GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+    int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
+    if (monitor != nullptr)
+        glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
+    if (areaW > 0 && areaH > 0)
+    {
+        int winX = 0, winY = 0;
+        glfwGetWindowPos(window, &winX, &winY);
+        glfwSetWindowPos(window, std::clamp(winX, areaX, std::max(areaX, areaX + areaW - width)),
+                         std::clamp(winY, areaY, std::max(areaY, areaY + areaH - height)));
+    }
+    logger.info("Graphic", "Window " + std::to_string(width) + "x" + std::to_string(height));
 }
 
 void Graphic::swapBuffers()

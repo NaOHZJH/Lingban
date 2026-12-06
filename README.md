@@ -244,7 +244,36 @@ ctest --preset default
 - 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
 - `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
 
-构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖。
+### 角色配置 card.conf（INI，2026-12-06）
+
+`assets/<角色名>/card.conf` 使用 INI：`;` / `#` 注释、`[节]`、`key = value`，值自动推断 bool/int/float/string；数组/区间语法（`a, b, c`、`1-8`）已支持解析，v1 字段暂未使用。缺失字段使用内置默认值。
+
+```ini
+[meta]
+version = 1
+
+[render]
+steps = 3          # 0..8，插在关键帧之间的中间画数
+bake = false       # true 时启动阶段烘焙成纹理
+
+[window]
+width = 320        # 逻辑像素；width/height 同时为 0 时沿用屏幕高度 20%
+height = 320       # 宽高比应与素材帧一致, 否则会拉伸
+scale = 1.0        # (0, 10]，与窗口一起缩放
+
+[animations]
+fps = 10           # 未单独配置的动作默认帧率
+
+[animations.idle]
+frame_ms = 250     # 与 fps 二选一；同时出现时 frame_ms 优先
+```
+
+- 合并顺序：内置默认 ← `<角色目录>/card.conf` ← `%LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf`；所有相对路径以角色目录为根。
+- 诊断分级：语法/未知节/未知键/单字段非法 → Warning 并用默认值；`[meta].version` 高于当前版本 → Error，加载失败并保留上一份有效配置。
+- 热重载：pet 主循环约 1s 检查一次两份配置文件，成功则原子替换帧时长/插值设置；`bake` 与 `[window]` 变化需重启 pet 生效；失败保留旧配置并写日志/气泡提示。
+- 旧逐行 `@steps`/`@bake`/`动作 毫秒` 格式仍可读取，但会在日志里提示迁移到 INI。
+
+构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖，配置解析/默认合并/校验/重载由 `animation_tests` 覆盖。
 
 ## 平台配置保护（2026-12-05）
 

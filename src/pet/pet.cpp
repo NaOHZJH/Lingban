@@ -38,14 +38,14 @@ namespace
             nextMoveAt = now + std::chrono::milliseconds(std::uniform_int_distribution<int>(4000, 12000)(rng));
         }
 
-        void pick(GLFWwindow *window, int side)
+        void pick(GLFWwindow *window, int width, int height)
         {
             GLFWmonitor *monitor = glfwGetPrimaryMonitor();
             int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
             if (monitor == nullptr) return;
             glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
             if (areaW <= 0 || areaH <= 0) return;
-            const int maxX = std::max(areaX, std::max(areaX, areaX + areaW - side)), maxY = std::max(areaY, std::max(areaY, areaY + areaH - side));
+            const int maxX = std::max(areaX, areaX + areaW - width), maxY = std::max(areaY, areaY + areaH - height);
             int winX = 0, winY = 0;
             glfwGetWindowPos(window, &winX, &winY);
             const int curX = std::clamp(winX, areaX, maxX), curY = std::clamp(winY, areaY, maxY);
@@ -54,17 +54,18 @@ namespace
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
+                const int unit = std::max(1, std::min(width, height));
                 // 屏幕坐标 y 向下: 向下的步子比向上的多, 撞到底边被 clamp 截停, 宠物因此多在下方活动
-                double dx = side * uniform(-4.0, 4.0);
-                double dy = uniform(0.0, 1.0) < 0.7 ? side * uniform(1.0, 3.0) : -side * uniform(0.5, 1.5);
+                double dx = unit * uniform(-4.0, 4.0);
+                double dy = uniform(0.0, 1.0) < 0.7 ? unit * uniform(1.0, 3.0) : -unit * uniform(0.5, 1.5);
                 double tx = std::clamp(curX + dx, (double)areaX, (double)maxX);
                 double ty = std::clamp(curY + dy, (double)areaY, (double)maxY);
                 double distance = std::hypot(tx - curX, ty - curY);
-                if (distance < side * 0.5)
+                if (distance < unit * 0.5)
                     continue; // 已经贴底又抽到向下, clamp 后几乎没动, 重抽
 
                 auto now = std::chrono::steady_clock::now();
-                double seconds = std::clamp(distance / (side * 0.5), 0.6, 8.0);
+                double seconds = std::clamp(distance / (unit * 0.5), 0.6, 8.0);
                 startX = curX, startY = curY, targetX = tx, targetY = ty;
                 faceLeft = tx < curX; // 每趟只在起步时定朝向, 走到一半不改, 免得坐标抖动来回翻
                 walkStart = now;
@@ -77,14 +78,14 @@ namespace
         }
 
         // 返回 true 表示这一帧在走路(画 walk 贴图)
-        bool update(GLFWwindow *window, int side)
+        bool update(GLFWwindow *window, int width, int height)
         {
             auto now = std::chrono::steady_clock::now();
             if (walking == false)
             {
                 if (now < nextMoveAt)
                     return false;
-                pick(window, side);
+                pick(window, width, height);
                 if (walking == false)
                     return false;
             }
@@ -133,7 +134,8 @@ int main()
     }
 
     GLFWwindow *window = graphic.getWindow();
-    const int side = graphic.getSize();
+    const int width = graphic.getWidth();
+    const int height = graphic.getHeight();
     Chat chat(logger, session); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
     Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
     if (dialog.getStatus() == false)
@@ -143,6 +145,7 @@ int main()
     // 托盘与进程托管都在 platform; 这里只保留 Esc 作为兜底退出
     Wander wander;
     wander.rest(std::chrono::steady_clock::now()); // 启动先站几秒再开始溜达
+    auto nextConfigCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     bool dragging = false;
     double lastX = 0, lastY = 0;
     unsigned int shownFrame = 0;
@@ -159,6 +162,16 @@ int main()
         if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) // 无边框窗口, 留一个退出方式
         {
             break;
+        }
+        if (now >= nextConfigCheck) // card.conf 约 1s 检查一次; 帧/窗口变化重启生效
+        {
+            nextConfigCheck = now + std::chrono::seconds(1);
+            if (anime.reloadConfig() == false)
+            {
+                logger.warning("Pet", "Config reload failed; keeping previous");
+                if (dialog.getStatus())
+                    dialog.appendNotice(L"桌宠：（配置有误，继续使用上一份）");
+            }
         }
 
         // 窗口只包住角色, 拖动 = 移动窗口; 窗口内坐标要换算回屏幕坐标再求增量
@@ -215,8 +228,8 @@ int main()
             GLFWmonitor *monitor = glfwGetPrimaryMonitor();
             int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
             glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, std::max(areaX, areaX + areaW - side));
-            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, std::max(areaY, areaY + areaH - side));
+            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, std::max(areaX, areaX + areaW - width));
+            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, std::max(areaY, areaY + areaH - height));
             glfwSetWindowPos(window, nextX, nextY);
             lastX = screenX, lastY = screenY;
         }
@@ -224,7 +237,7 @@ int main()
         if (dragging == false && dialog.hovered()) // 鼠标停在桌宠或气泡上: 原地待机
             wander.rest(now);
 
-        bool walking = dragging == false && wander.update(window, side);
+        bool walking = dragging == false && wander.update(window, width, height);
         dialog.follow(); // 气泡和输入框跟着桌宠走
         chat.pump([&dialog](const Chat::Event &event) {
             switch (event.type)

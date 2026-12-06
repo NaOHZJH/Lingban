@@ -14,6 +14,7 @@ namespace
 } // namespace
 
 Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directory)
+    : logger(logger)
 {
     const auto appearance = directory / L"appearance"; // 角色目录下固定一层动画素材
     std::error_code ec;
@@ -72,15 +73,19 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directo
     std::vector<Config::Action> actions;
     for (const auto& [name, frames] : clips)
         actions.push_back({name, frames.size()});
-    Config config(logger, directory, actions);
-    steps = config.getBake() ? 0 : config.getSteps();
+    config = std::make_unique<Config>(logger, directory, actions);
+    baked = config->getBake();
+    bakeSteps = baked ? config->getSteps() : 0;
+    steps = baked ? 0 : config->getSteps();
+    if (config->getWidth() > 0 && config->getHeight() > 0)
+        graphic.resize(config->getWidth(), config->getHeight(), config->getScale());
     for (auto& [name, frames] : clips)
     {
-        durations[name] = config.frameMs(name);
-        if (config.getBake() && frames.size() > 1)
+        durations[name] = config->frameMs(name);
+        if (baked && frames.size() > 1)
         {
-            durations[name] /= config.getSteps() + 1;
-            frames = interpolation::bake(graphic, frames, config.getSteps());
+            durations[name] /= bakeSteps + 1;
+            frames = interpolation::bake(graphic, frames, bakeSteps);
         }
     }
     std::string summary;
@@ -88,6 +93,46 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directo
         summary += " " + clip.first + "=" + std::to_string(clip.second.size());
     logger.info("Anime", utf8(directory) + summary);
     status = true;
+}
+
+Anime::~Anime() = default;
+
+bool Anime::reloadConfig()
+{
+    if (config == nullptr)
+        return true;
+
+    const int oldWidth = config->getWidth();
+    const int oldHeight = config->getHeight();
+    const double oldScale = config->getScale();
+    const bool oldBake = config->getBake();
+    const int oldSteps = config->getSteps();
+    const auto result = config->poll();
+    if (result.changed == false)
+        return true;
+    if (result.success == false)
+        return false;
+
+    if (oldBake != config->getBake())
+        logger.warning("Config", "bake change requires restart; keeping current frames");
+    else if (baked && oldSteps != config->getSteps())
+        logger.warning("Config", "steps change requires restart when bake is on");
+    else if (baked == false)
+        steps = config->getSteps();
+
+    if (oldWidth != config->getWidth() || oldHeight != config->getHeight() ||
+        oldScale != config->getScale())
+        logger.warning("Config", "window change requires restart");
+
+    if (config->getBake() != baked)
+        return true; // 烘焙状态变了, 帧和时长都要重启后才能换
+
+    for (auto& [name, frames] : clips)
+        durations[name] = baked && frames.size() > 1 ? config->frameMs(name) / (bakeSteps + 1)
+                                                      : config->frameMs(name);
+    if (auto it = durations.find(currentAction); it != durations.end())
+        frameMs = it->second;
+    return true;
 }
 
 void Anime::play(const std::string &action)
@@ -98,6 +143,7 @@ void Anime::play(const std::string &action)
     if (current == &it->second)
         return;
     current = &it->second;
+    currentAction = action;
     frameMs = durations.at(action);
     clipStart = std::chrono::steady_clock::now();
 }

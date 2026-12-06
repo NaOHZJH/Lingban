@@ -29,6 +29,7 @@ add_library(desktop_pet_pet_core STATIC
             anime.cpp
             chat.cpp
             config.cpp
+            config_ini.cpp
             dialog.cpp
             graphic.cpp
             interpolation.cpp)

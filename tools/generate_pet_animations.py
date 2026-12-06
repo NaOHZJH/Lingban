@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """生成火柴人桌宠动画帧到 build/assets/default/appearance/{walk,idle,rest,drag}/frame_XX.png,
-缺失时补一份 build/assets/default/card.conf。
+缺失时补一份 INI 格式的 build/assets/default/card.conf。
 
 用法: python3 tools/generate_pet_animations.py
 纯标准库; 输出 100x100 RGBA 透明底, alpha 未预乘(graphic.cpp 载入时会预乘)。
@@ -15,10 +15,13 @@ INK = (40, 40, 44)
 BODY_W, LIMB_W, HEAD_W, HEAD_R = 3.6, 3.2, 3.2, 8.5
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "build", "assets", "default", "appearance")
-CARD_CONF = """# Lingban Pet 生成的默认配置: 每行「动作名 每帧毫秒」, 未列出的动作走默认
-# 默认: idle = 3000ms / 帧数, 其余 100ms/帧
-@steps 3    # 每段关键帧之间插 3 张中间画(0 关闭)
-@bake 0     # 0=播放时混合相邻帧(零显存) 1=启动时烘焙成纹理(显存 x (steps+1))
+CARD_CONF = """# Lingban Pet 生成的默认配置: 缺失字段走内置默认值
+[meta]
+version = 1
+
+[render]
+steps = 3
+bake = false
 """
 
 BODY = (("neck", "hip"), ("l_sh", "r_sh"))

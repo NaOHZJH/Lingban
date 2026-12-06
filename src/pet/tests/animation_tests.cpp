@@ -1,37 +1,138 @@
-#include "include/interpolation.hpp"
 #include "include/config.hpp"
-#include <cmath>
+#include "include/config_ini.hpp"
+#include "include/interpolation.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-int main() {
+
+namespace
+{
+void write(const std::filesystem::path& path, const std::string& text)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream file(path);
+    file << text;
+}
+
+std::filesystem::path overrideFile(const std::filesystem::path& root)
+{
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+        if (entry.path().filename() == L"card.conf")
+            return entry.path();
+    return {};
+}
+} // namespace
+
+int main()
+{
+    using namespace std::filesystem;
     int failures = 0;
-    auto check = [&](bool ok) { if (!ok) ++failures; };
+    const auto check = [&failures](bool ok) {
+        if (ok == false)
+            ++failures;
+    };
+
     const std::vector<unsigned int> frames{10, 20};
-    auto s = interpolation::sample(frames, 100, 50, 3);
-    check(s.a == 10 && s.b == 20 && s.mix == 0.5f);
-    s = interpolation::sample(frames, 100, 150, 3);
-    check(s.a == 20 && s.b == 10 && s.mix == 0.5f);
-    s = interpolation::sample(frames, 100, 200, 0);
-    check(s.a == 10 && s.b == 0);
+    auto sample = interpolation::sample(frames, 100, 50, 3);
+    check(sample.a == 10 && sample.b == 20 && sample.mix == 0.5f);
+    sample = interpolation::sample(frames, 100, 150, 3);
+    check(sample.a == 20 && sample.b == 10 && sample.mix == 0.5f);
+    sample = interpolation::sample(frames, 100, 200, 0);
+    check(sample.a == 10 && sample.b == 0);
     check(interpolation::sample({}, 100, 0, 3).a == 0);
-    const auto dir = std::filesystem::temp_directory_path() /
+
+    const auto root = temp_directory_path() /
         ("lingban-animation-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directory(dir);
-    { std::ofstream f(dir / "card.conf"); f << "idle 320\n@steps 1e100\n@bake 1\n"; }
-    { std::ofstream f(dir / "animation.conf"); f << "idle 999\n"; } // 旧文件名不再读取
+    std::error_code ec;
+    remove_all(root, ec);
+    create_directories(root, ec);
     Log logger;
-    Config config(logger, dir, {{"idle", 2}}, dir / "user");
-    check(config.frameMs("idle") == 320 && config.getSteps() == interpolation::maxSteps && config.getBake());
-    const auto empty = dir / "read-only-assets"; // 没有配置: 默认不插帧, 且不往素材目录写文件
-    std::filesystem::create_directory(empty);
-    Config defaults(logger, empty, {{"idle", 2}}, dir / "user");
-    check(!std::filesystem::exists(empty / "card.conf"));
+
+    // INI: 分节、默认合并、每动作覆盖、全局 fps、未知节 Warning
+    const auto iniDir = root / L"ini";
+    write(iniDir / L"card.conf",
+          "[meta]\nversion = 1\n"
+          "[render]\nsteps = 3\nbake = false\n"
+          "[window]\nwidth = 320\nheight = 240\nscale = 1.5\n"
+          "[animations]\nfps = 20\n"
+          "[animations.idle]\nframe_ms = 320\n"
+          "[animations.walk]\nfps = 5\n"
+          "[unknown]\nx = 1\n");
+    Config ini(logger, iniDir, {{"idle", 2}, {"walk", 8}}, root / L"user-ini");
+    check(ini.getSteps() == 3 && ini.getBake() == false);
+    check(ini.getWidth() == 320 && ini.getHeight() == 240 && ini.getScale() == 1.5);
+    check(ini.frameMs("idle") == 320 && ini.frameMs("walk") == 200);
+    check(ini.hasError() == false && ini.getDiagnostics().empty() == false); // unknown section
+
+    // 单个字段非法: 用默认值 + Warning, 不中断
+    const auto invalid = root / L"invalid";
+    write(invalid / L"card.conf",
+          "[render]\nsteps = 99\nbake = maybe\n"
+          "[window]\nwidth = 100\nheight = 0\nscale = 20\n"
+          "[animations.idle]\nframe_ms = 1\nfps = 300\n"
+          "[unknown]\nx = 1\n");
+    Config invalidConfig(logger, invalid, {{"idle", 2}}, root / L"user-invalid");
+    check(invalidConfig.getSteps() == 0 && invalidConfig.getBake() == false);
+    check(invalidConfig.getWidth() == 0 && invalidConfig.getHeight() == 0 && invalidConfig.getScale() == 1.0);
+    check(invalidConfig.frameMs("idle") == 1500);
+    check(invalidConfig.hasError() == false && invalidConfig.getDiagnostics().empty() == false);
+
+    // 版本过高: Error, 保留默认值
+    const auto version = root / L"version";
+    write(version / L"card.conf", "[meta]\nversion = 2\n[render]\nsteps = 3\n");
+    Config versioned(logger, version, {{"idle", 2}}, root / L"user-version");
+    check(versioned.hasError());
+    check(versioned.getSteps() == 0 && versioned.frameMs("idle") == 1500);
+
+    // 旧逐行格式: 仍可读, 但给出迁移 Warning
+    const auto legacy = root / L"legacy";
+    write(legacy / L"card.conf", "@steps 3\n@bake 1\nidle 250\nwalk 120\n");
+    Config old(logger, legacy, {{"idle", 2}, {"walk", 8}}, root / L"user-legacy");
+    check(old.getSteps() == 3 && old.getBake());
+    check(old.frameMs("idle") == 250 && old.frameMs("walk") == 120);
+    check(old.hasError() == false && old.getDiagnostics().empty() == false);
+
+    // 没有配置: 默认值, 且不往素材目录写文件
+    const auto empty = root / L"read-only-assets";
+    create_directories(empty, ec);
+    Config defaults(logger, empty, {{"idle", 2}}, root / L"user-empty");
+    check(!exists(empty / L"card.conf"));
     check(defaults.frameMs("idle") == 1500);
     check(defaults.getSteps() == interpolation::defaultSteps && defaults.getBake() == false);
-    check(std::filesystem::exists(dir / "user" / "animations"));
-    std::filesystem::remove_all(dir);
+    check(exists(root / L"user-empty" / L"animations"));
+
+    // 热重载: 改覆盖文件 -> poll 生效; 版本错误保留旧值
+    const auto overridePath = overrideFile(root / L"user-ini");
+    check(!overridePath.empty());
+    if (!overridePath.empty())
+    {
+        write(overridePath, "[animations.idle]\nframe_ms = 500\n");
+        last_write_time(overridePath, last_write_time(overridePath) + std::chrono::seconds(1));
+        const auto changed = ini.poll();
+        check(changed.changed && changed.success && ini.frameMs("idle") == 500);
+
+        write(overridePath, "[meta]\nversion = 2\n");
+        last_write_time(overridePath, last_write_time(overridePath) + std::chrono::seconds(1));
+        const auto failed = ini.poll();
+        check(failed.changed && failed.success == false);
+        check(ini.frameMs("idle") == 500 && ini.hasError());
+
+        write(overridePath, "[animations.idle]\nframe_ms = 600\n");
+        last_write_time(overridePath, last_write_time(overridePath) + std::chrono::seconds(1));
+        const auto recovered = ini.poll();
+        check(recovered.changed && recovered.success && ini.frameMs("idle") == 600);
+    }
+
+    // 数组/区间
+    const auto list = config_ini::parseList("1-3, 5, \"a,b\"");
+    check(list.size() == 5);
+    check(list[0] == "1" && list[1] == "2" && list[2] == "3" && list[3] == "5" && list[4] == "a,b");
+    const auto negatives = config_ini::parseList("-3--1");
+    check(negatives.size() == 3 && negatives[0] == "-3" && negatives[1] == "-2" && negatives[2] == "-1");
+
+    remove_all(root, ec);
     std::cerr << failures << " animation failures\n";
     return failures ? 1 : 0;
 }
+

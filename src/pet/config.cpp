@@ -1,143 +1,163 @@
 #include "include/config.hpp"
-#include "include/user_paths.hpp"
-#include <cstdint>
 #include "include/interpolation.hpp"
-#include <cmath>
-#include <algorithm>
-#include <filesystem>
+#include "include/user_paths.hpp"
+
+#include <cstdint>
+#include <cwctype>
 #include <fstream>
-#include <sstream>
+#include <system_error>
+
+static_assert(config_ini::kMaxSteps == interpolation::maxSteps,
+              "config_ini::kMaxSteps must match interpolation::maxSteps");
 
 namespace
 {
-const char* FILE_NAME   = "card.conf";
-const double minFrameMs = 10.0;   // 手改失误护栏: 小于 10ms 看不出动作
-const double maxFrameMs = 2000.0; // 大于 2s 像卡死
+const std::wstring FILE_NAME = L"card.conf";
 
-// 没有配置时的默认节奏, 与引入配置前的行为逐帧一致: idle 3s 一循环, 其余
-// 100ms/帧
-double defaultFrameMs(const std::string& action, std::size_t keys)
+std::string utf8(const std::filesystem::path& path)
 {
-    return action == "idle" && keys > 0 ? 3000.0 / (double)keys : 100.0;
+    const auto text = path.u8string();
+    return std::string(text.begin(), text.end());
 }
 
-// 首次运行补一份可直接改的默认配置
-void writeDefault(Log& logger, const std::filesystem::path& path,
-                  const std::vector<Config::Action>& actions,
-                  const std::map<std::string, double>& durations)
+// 第一次运行没有素材配置时补一份可直接改的 INI 模板。
+void writeDefault(const std::filesystem::path& path)
 {
     std::ofstream file(path);
     if (file.is_open() == false)
-    {
-        logger.warning("Config", "Failed to create " + path.string());
         return;
-    }
-    file << "# Lingban Pet 生成的默认配置: 每行「动作名 每帧毫秒」, "
-            "未列出的动作走默认\n";
-    file << "# 默认: idle = 3000ms / 帧数, 其余 100ms/帧\n";
-    file << "@steps " << interpolation::defaultSteps
-         << "    # 每段关键帧之间插的中间画数(0 关闭); 交叉淡化会让帧间位移大的动作重影\n";
-    file << "@bake 0     # 0=播放时混合相邻帧(零显存) 1=启动时烘焙成纹理(显存 "
-            "x (steps+1))\n";
-    for (const auto& action : actions)
-    {
-        auto it = durations.find(action.name);
-        if (it != durations.end())
-            file << action.name << " " << (long)std::lround(it->second) << "\n";
-    }
-    logger.info("Config", "Generated default " + path.string());
+    file << "# Lingban Pet 默认配置: 缺失字段走内置默认值\n";
+    file << "[meta]\nversion = 1\n\n";
+    file << "[render]\nsteps = 0\nbake = false\n";
 }
 
-void read(Log& logger, const std::filesystem::path& path, int& steps,
-          bool& bake, std::map<std::string, double>& durations)
+std::filesystem::path overridePath(const std::filesystem::path& directory,
+                                   const std::filesystem::path& dataRoot)
 {
-    std::ifstream file(path);
-    if (file.is_open() == false)
-        return;
-
-    std::string line;
-    int lineNo = 0;
-    while (std::getline(file, line))
+    const auto normalized = std::filesystem::weakly_canonical(directory).wstring();
+    std::uint64_t hash = 14695981039346656037ull;
+    for (wchar_t c : normalized)
     {
-        ++lineNo;
-        const std::string raw = line;
-        const auto hash       = line.find('#'); // 行尾注释
-        if (hash != std::string::npos)
-            line.erase(hash);
-
-        std::istringstream stream(line);
-        std::string key;
-        stream >> key;
-        if (stream.fail())
-            continue;
-
-        double value = 0;
-        stream >> value;
-        if (stream.fail() || !std::isfinite(value))
-        {
-            logger.warning("Config", path.filename().string() + ":" +
-                                         std::to_string(lineNo) +
-                                         " ignored: " + raw);
-            continue;
-        }
-
-        if (key == "@steps")
-        {
-            steps = interpolation::clampSteps(static_cast<int>(std::lround(std::clamp(value, 0.0, static_cast<double>(interpolation::maxSteps)))));
-        }
-        else if (key == "@bake")
-        {
-            bake = value >= 0.5 || value <= -0.5;
-        }
-        else if (value < minFrameMs || value > maxFrameMs)
-        {
-            logger.warning("Config", path.filename().string() + ":" +
-                                         std::to_string(lineNo) +
-                                         " ignored: " + raw);
-        }
-        else
-        {
-            durations[key] = std::lround(value);
-        }
+        c = static_cast<wchar_t>(towlower(c));
+        hash ^= static_cast<std::uint16_t>(c);
+        hash *= 1099511628211ull;
     }
-    logger.info("Config", path.string() + " steps=" + std::to_string(steps) +
-                              " bake=" + std::to_string((int)bake));
+    const auto root = dataRoot.empty() ? userDataRoot() : dataRoot;
+    return root / L"animations" / std::to_wstring(hash) / FILE_NAME;
 }
 } // namespace
 
 Config::Config(Log& logger, const std::filesystem::path& directory,
                const std::vector<Action>& actions, const std::filesystem::path& dataRoot)
-    : steps(interpolation::defaultSteps)
+    : logger(logger), directory(directory), actions(actions)
 {
-    for (const auto& action : actions) // 先算默认, 配置文件只需覆盖想改的动作
-        durations[action.name] = defaultFrameMs(action.name, action.keys);
-
-    // Bundled settings are read-only defaults. Per-asset overrides live in user data.
-    read(logger, directory / FILE_NAME, steps, bake, durations);
-    try {
-        const auto normalized = std::filesystem::weakly_canonical(directory).wstring();
-        std::uint64_t hash = 14695981039346656037ull;
-        for (wchar_t c : normalized) {
-            c = static_cast<wchar_t>(towlower(c));
-            hash ^= static_cast<std::uint16_t>(c);
-            hash *= 1099511628211ull;
-        }
-        const auto folder = (dataRoot.empty() ? userDataRoot() : dataRoot) / L"animations" / std::to_wstring(hash);
-        std::filesystem::create_directories(folder);
-        const auto path = folder / FILE_NAME;
-        if (!std::filesystem::exists(path)) {
-            if (std::filesystem::exists(directory / FILE_NAME))
-                std::filesystem::copy_file(directory / FILE_NAME, path);
-            else writeDefault(logger, path, actions, durations);
-        }
-        read(logger, path, steps, bake, durations);
-    } catch (...) {
+    values = config_ini::makeDefaults(configActions());
+    try
+    {
+        overrideFile = overridePath(directory, dataRoot);
+        std::filesystem::create_directories(overrideFile.parent_path());
+    }
+    catch (...)
+    {
         logger.warning("Config", "User animation overrides unavailable; using bundled/default settings");
     }
+    load();
+    stamps = snapshot();
+}
+
+std::vector<config_ini::Action> Config::configActions() const
+{
+    std::vector<config_ini::Action> result;
+    result.reserve(actions.size());
+    for (const auto& action : actions)
+        result.push_back({action.name, action.keys});
+    return result;
+}
+
+void Config::ensureOverride()
+{
+    if (overrideFile.empty())
+        return;
+    std::error_code ec;
+    if (std::filesystem::exists(overrideFile, ec))
+        return;
+    if (std::filesystem::exists(directory / FILE_NAME, ec))
+        std::filesystem::copy_file(directory / FILE_NAME, overrideFile, ec);
+    else
+        writeDefault(overrideFile);
+    if (ec)
+        logger.warning("Config", "Failed to create " + utf8(overrideFile) + ": " + ec.message());
+}
+
+bool Config::load()
+{
+    ensureOverride();
+    const auto result =
+        config_ini::load({directory / FILE_NAME, overrideFile}, configActions());
+    diagnostics = result.diagnostics;
+    lastError = result.hasError();
+    logDiagnostics();
+    if (lastError)
+        return false;
+
+    values = result.values;
+    logger.info("Config", utf8(directory / FILE_NAME) + " version=" + std::to_string(values.version) +
+                              " steps=" + std::to_string(values.steps) +
+                              " bake=" + std::to_string((int)values.bake));
+    return true;
+}
+
+void Config::logDiagnostics() const
+{
+    for (const auto& diagnostic : diagnostics)
+    {
+        const std::string where = diagnostic.line > 0
+            ? utf8(diagnostic.file) + ":" + std::to_string(diagnostic.line)
+            : utf8(diagnostic.file);
+        if (diagnostic.level == config_ini::Level::Error)
+            logger.error("Config", where + " " + diagnostic.message);
+        else
+            logger.warning("Config", where + " " + diagnostic.message);
+    }
+}
+
+std::vector<Config::Stamp> Config::snapshot() const
+{
+    std::vector<Stamp> result;
+    for (const auto& path : {directory / FILE_NAME, overrideFile})
+    {
+        if (path.empty())
+            continue;
+        Stamp stamp;
+        stamp.path = path;
+        std::error_code ec;
+        stamp.exists = std::filesystem::exists(path, ec);
+        if (stamp.exists)
+        {
+            stamp.time = std::filesystem::last_write_time(path, ec);
+            stamp.size = std::filesystem::file_size(path, ec);
+        }
+        result.push_back(std::move(stamp));
+    }
+    return result;
+}
+
+Config::Poll Config::poll()
+{
+    auto current = snapshot();
+    if (current == stamps)
+        return {};
+
+    stamps = std::move(current);
+    const bool ok = load();
+    stamps = snapshot(); // load 可能创建/复制覆盖文件
+    if (ok == false)
+        logger.error("Config", "Reload failed; keeping previous configuration");
+    return {true, ok};
 }
 
 double Config::frameMs(const std::string& action) const
 {
-    auto it = durations.find(action);
-    return it == durations.end() ? 100.0 : it->second;
+    const auto it = values.frameMs.find(action);
+    return it == values.frameMs.end() ? 100.0 : it->second;
 }
