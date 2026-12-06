@@ -22,6 +22,12 @@ version = 1
 [render]
 steps = 3
 bake = false
+
+[emotions]
+# 情绪动作映射, 未配置时找 appearance/<情绪名>, 再缺省回退 idle
+# happy = happy
+# sad = sad
+# curious = think
 """
 
 BODY = (("neck", "hip"), ("l_sh", "r_sh"))

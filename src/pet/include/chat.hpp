@@ -36,9 +36,11 @@ class Chat
             kDone,
             kError,
             kDisconnected,
+            kEmotion,
         };
         Type type = Type::kError;
         std::wstring text;
+        std::string emotion; // kEmotion: 协议值 neutral/happy/sad/curious
     };
     using Handler = std::function<void(const Event &)>;
 

@@ -43,5 +43,6 @@ public:
     float mixFactor() const { return sample.mix; }
     double tickMs() const { return config ? config->tickMs() : 20.0; } // 主循环间隔, 热重载后自动生效
     double actionMs(const std::string &action) const; // 一整套动作播完的时长, 缺失返回 0
+    std::string emotionAction(const std::string &emotion) const; // card.conf 映射 -> 同名动作 -> idle
     bool getStatus() { return status; }
 };

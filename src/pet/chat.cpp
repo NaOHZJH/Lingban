@@ -182,8 +182,12 @@ void Chat::pump(const Handler &handler)
             lost = true;
             break;
         case desktop_pet::client::ControllerEvent::Type::kConnected:
+            break;
         case desktop_pet::client::ControllerEvent::Type::kEmotion:
-            break; // 情绪留给动画, 气泡不展示
+            // 气泡不展示, 交给动画层; 等 done 后由主循环播放
+            handler(Event{Event::Type::kEmotion, {},
+                          std::string(desktop_pet::client::to_string(event.emotion))});
+            break;
         }
     }
     flush();

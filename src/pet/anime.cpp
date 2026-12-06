@@ -215,4 +215,9 @@ double Anime::actionMs(const std::string &action) const
     if (clip == clips.end() || duration == durations.end())
         return 0.0;
     return duration->second * static_cast<double>(clip->second.size()); // 烘焙后帧多、单帧短, 总长不变
+}
+
+std::string Anime::emotionAction(const std::string &emotion) const
+{
+    return config ? config->emotionAction(emotion) : std::string{};
 }

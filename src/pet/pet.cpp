@@ -183,6 +183,9 @@ int main()
     auto pressStart = std::chrono::steady_clock::time_point{};
     auto lastClick = std::chrono::steady_clock::time_point{};
     auto clickUntil = std::chrono::steady_clock::time_point{}; // 单击后 click 播到这个时刻
+    std::string pendingEmotion;   // 收到情绪帧后, 等回复结束再播放
+    std::string emotionAnimation; // 正在播放的情绪动作
+    auto emotionUntil = std::chrono::steady_clock::time_point{};
     while (graphic.shouldClose() == false)
     {
         auto now = std::chrono::steady_clock::now();
@@ -278,7 +281,7 @@ int main()
             wander.rest(now);
 
         dialog.follow(); // 气泡和输入框跟着桌宠走
-        chat.pump([&dialog](const Chat::Event &event) {
+        chat.pump([&dialog, &pendingEmotion](const Chat::Event &event) {
             switch (event.type)
             {
             case Chat::Event::Type::kTextDelta:
@@ -288,12 +291,17 @@ int main()
                 dialog.replyEnd();
                 break;
             case Chat::Event::Type::kError:
+                pendingEmotion.clear();
                 dialog.replyEnd(); // 回复写到一半出错时先把这行收尾
                 dialog.appendNotice(L"桌宠：（" + event.text + L"）");
                 break;
             case Chat::Event::Type::kDisconnected:
+                pendingEmotion.clear();
                 dialog.replyEnd();
                 dialog.appendNotice(L"桌宠：（与后端的连接断开，正在重新寻找）");
+                break;
+            case Chat::Event::Type::kEmotion:
+                pendingEmotion = event.emotion;
                 break;
             }
         });
@@ -307,6 +315,19 @@ int main()
             lastInteraction = now;
             lastChatState = chatState;
         }
+        // 回复结束(kDone 后回到 kIdle)才播放情绪, 播完一轮自动恢复
+        if (pendingEmotion.empty() == false && chatState == Chat::State::kIdle)
+        {
+            const std::string action = anime.emotionAction(pendingEmotion);
+            pendingEmotion.clear();
+            const double ms = action.empty() ? 0.0 : anime.actionMs(action);
+            if (ms > 0.0)
+            {
+                emotionAnimation = action;
+                emotionUntil = now + std::chrono::milliseconds(static_cast<long long>(std::llround(ms)));
+                wander.rest(now); // 情绪动作期间不漫游, 播完再重新计时
+            }
+        }
         const bool dialogVisible = dialog.visible();
         if (dialogVisible != lastDialogVisible)
         {
@@ -319,6 +340,9 @@ int main()
             lastDragging = dragging;
         }
 
+        if (dragging || clicking)
+            emotionUntil = {}; // 直接交互优先, 打断情绪动作
+        const bool emotionActive = now < emotionUntil && emotionAnimation.empty() == false;
         bool walking = false;
         std::string animation;
         if (behavior.active())
@@ -341,6 +365,11 @@ int main()
                 animation = "click";
                 wander.stop();
             }
+            else if (emotionActive)
+            {
+                animation = emotionAnimation;
+                wander.stop();
+            }
             else
             {
                 const bool allowWander = decision.wander && hovered == false;
@@ -356,8 +385,10 @@ int main()
         }
         else
         {
-            walking = dragging == false && clicking == false && wander.update(window, width, height);
-            animation = dragging ? "drag" : clicking ? "click" : walking ? "walk" : "idle";
+            walking = dragging == false && clicking == false && emotionActive == false &&
+                      wander.update(window, width, height);
+            animation = dragging ? "drag" : clicking ? "click" : emotionActive ? emotionAnimation
+                       : walking ? "walk" : "idle";
         }
         anime.play(animation); // 拖动 > 单击 > 溜达 > 待机或 behavior.conf 指定的动作
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图

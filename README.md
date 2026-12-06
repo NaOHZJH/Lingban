@@ -347,8 +347,15 @@ fps = 10           # 未单独配置的动作默认帧率
 
 [animations.idle]
 frame_ms = 250     # 与 fps 二选一；同时出现时 frame_ms 优先
+
+[emotions]
+happy = happy      # 情绪动作；未配置时找 appearance/happy，再缺省回退 idle
+sad = sad
+curious = think    # neutral 不覆盖普通动作
 ```
 
+- 情绪动作在回复结束后播一轮（`actionMs`），期间不漫游；拖动/单击优先并打断。
+- `[emotions]` 只接受 `happy`/`sad`/`curious`，值大小写不敏感匹配 `appearance/<动作>`；未知动作给 Warning 并回退（同名动作 → `idle`）。
 - 合并顺序：内置默认 ← `<角色目录>/card.conf` ← `%LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf`；所有相对路径以角色目录为根。
 - 诊断分级：语法/未知节/未知键/单字段非法 → Warning 并用默认值；`[meta].version` 高于当前版本 → Error，加载失败并保留上一份有效配置。
 - 热重载：pet 主循环约 1s 检查一次两份配置文件，成功则原子替换帧时长/插值设置；`bake` 与 `[window]` 变化需重启 pet 生效；失败保留旧配置并写日志/气泡提示。

@@ -25,6 +25,12 @@ namespace
 
     void print(const Chat::Event &event)
     {
+        if (event.type == Chat::Event::Type::kEmotion)
+        {
+            std::printf("emotion: %s\n", event.emotion.c_str());
+            std::fflush(stdout);
+            return;
+        }
         const char *name = event.type == Chat::Event::Type::kTextDelta  ? "delta"
                            : event.type == Chat::Event::Type::kDone     ? "done"
                            : event.type == Chat::Event::Type::kError    ? "error"

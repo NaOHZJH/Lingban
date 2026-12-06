@@ -145,6 +145,39 @@ int main()
         check(recovered.changed && recovered.success && ini.frameMs("idle") == 600);
     }
 
+    // 情绪动作: 映射优先于同名动作, 缺失/非法映射回退, neutral 不覆盖
+    const auto emotions = root / L"emotions";
+    write(emotions / L"card.conf",
+          "[emotions]\n"
+          "happy = HAPPY_ANIM\n"
+          "sad = missing\n"
+          "neutral = rest\n");
+    Config emotionConfig(logger, emotions,
+                         {{"idle", 2}, {"happy_anim", 2}, {"sad", 2}, {"rest", 2}},
+                         root / L"user-emotions");
+    check(emotionConfig.emotionAction("neutral").empty());
+    check(emotionConfig.emotionAction("happy") == "happy_anim");
+    check(emotionConfig.emotionAction("sad") == "sad");     // 非法映射回退同名动作
+    check(emotionConfig.emotionAction("curious") == "idle"); // 都没有才回退 idle
+    bool unknownSection = false;
+    for (const auto& diagnostic : emotionConfig.getDiagnostics())
+        if (diagnostic.message.find("unknown section") != std::string::npos)
+            unknownSection = true;
+    check(emotionConfig.hasError() == false && unknownSection == false);
+    check(emotionConfig.getDiagnostics().empty() == false); // 非法映射与 neutral 键仍有 Warning
+
+    // 情绪映射热重载: 覆盖文件新增的映射立即生效, 原有映射保留
+    const auto emotionOverride = overrideFile(root / L"user-emotions");
+    if (!emotionOverride.empty())
+    {
+        write(emotionOverride, "[emotions]\ncurious = rest\n");
+        last_write_time(emotionOverride, last_write_time(emotionOverride) + std::chrono::seconds(1));
+        const auto reloaded = emotionConfig.poll();
+        check(reloaded.changed && reloaded.success);
+        check(emotionConfig.emotionAction("curious") == "rest");
+        check(emotionConfig.emotionAction("happy") == "happy_anim");
+    }
+
     // 数组/区间
     const auto list = config_ini::parseList("1-3, 5, \"a,b\"");
     check(list.size() == 5);

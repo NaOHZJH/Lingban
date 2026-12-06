@@ -3,6 +3,7 @@
 #include "include/user_paths.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cwctype>
 #include <fstream>
@@ -14,6 +15,13 @@ static_assert(config_ini::kMaxSteps == interpolation::maxSteps,
 namespace
 {
 const std::wstring FILE_NAME = L"card.conf";
+
+std::string lower(std::string text)
+{
+    for (char& c : text)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
 
 std::string utf8(const std::filesystem::path& path)
 {
@@ -30,6 +38,7 @@ void writeDefault(const std::filesystem::path& path)
     file << "# Lingban Pet 默认配置: 缺失字段走内置默认值\n";
     file << "[meta]\nversion = 1\n\n";
     file << "[render]\nsteps = 0\nbake = false\n";
+    file << "\n[emotions]\n# happy = happy\n# sad = sad\n# curious = think\n";
 }
 
 std::filesystem::path overridePath(const std::filesystem::path& directory,
@@ -161,6 +170,23 @@ double Config::frameMs(const std::string& action) const
 {
     const auto it = values.frameMs.find(action);
     return it == values.frameMs.end() ? 100.0 : it->second;
+}
+
+std::string Config::emotionAction(const std::string& emotion) const
+{
+    const std::string name = lower(emotion);
+    if (name == "neutral")
+        return {}; // 中性不覆盖普通动作
+    const auto mapped = values.emotionAnimation.find(name);
+    if (mapped != values.emotionAnimation.end())
+        return mapped->second;
+    for (const auto& action : actions)
+        if (lower(action.name) == name)
+            return action.name;
+    for (const auto& action : actions)
+        if (lower(action.name) == "idle")
+            return action.name;
+    return {};
 }
 
 double Config::tickMs() const

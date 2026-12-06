@@ -531,7 +531,8 @@ void applyUnknownSections(const Raw& raw, Diagnostics& diagnostics)
     for (const auto& [section, fields] : raw.sections)
     {
         if (section == "meta" || section == "window" || section == "render" ||
-            section == "animations" || section.rfind("animations.", 0) == 0)
+            section == "animations" || section == "emotions" ||
+            section.rfind("animations.", 0) == 0)
             continue;
         warning(diagnostics, fileOf(raw, section), lineOf(raw, section),
                 "unknown section [" + section + "]");
@@ -604,6 +605,36 @@ void applyAnimations(const Raw& raw, const std::vector<config_ini::Action>& acti
         }
     }
 }
+
+void applyEmotions(const Raw& raw, const std::vector<config_ini::Action>& actions,
+                   config_ini::Values& values, Diagnostics& diagnostics)
+{
+    const auto section = raw.sections.find("emotions");
+    if (section == raw.sections.end())
+        return;
+    // neutral 不覆盖普通动作, 只接受三种非中性情绪
+    warnUnknownKeys(section->second, {"happy", "sad", "curious"}, diagnostics);
+    for (const char* emotion : {"happy", "sad", "curious"})
+    {
+        const auto field = section->second.find(emotion);
+        if (field == section->second.end())
+            continue;
+        if (field->second.value.empty())
+        {
+            warning(diagnostics, field->second.file, field->second.line,
+                    "empty animation, using fallback");
+            continue;
+        }
+        const config_ini::Action* action = findAction(actions, field->second.value);
+        if (action == nullptr)
+        {
+            warning(diagnostics, field->second.file, field->second.line,
+                    "unknown animation " + field->second.value + "; using fallback");
+            continue;
+        }
+        values.emotionAnimation[emotion] = action->name;
+    }
+}
 } // namespace
 
 config_ini::Values config_ini::makeDefaults(const std::vector<Action>& actions)
@@ -638,6 +669,7 @@ config_ini::Result config_ini::load(const std::vector<std::filesystem::path>& fi
     applyWindow(raw, result.values, result.diagnostics);
     applyRender(raw, result.values, result.diagnostics);
     applyAnimations(raw, actions, result.values, result.diagnostics);
+    applyEmotions(raw, actions, result.values, result.diagnostics);
     applyUnknownSections(raw, result.diagnostics);
     return result;
 }
