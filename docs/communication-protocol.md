@@ -122,3 +122,7 @@ Python AI 服务与 C++ 客户端通过 WebSocket 交换 JSON（客户端使用 
 ## 客户端实现对接
 
 C++ 客户端采用 GLFW，网络通信使用 Windows 原生 WinHTTP WebSocket（2026-12-01 起取代 Boost.Asio + Boost.Beast）。选型变更不改变本文已确认的 v0.1 消息语义。模块划分、实施步骤与联调清单见 [C++ 客户端通信实施方案](cpp-client-communication.md)。
+
+## 角色卡（2026-12-06）
+
+角色卡只影响服务端人格来源与本地形象/情绪动作，不修改 v0.1 消息字段或语义；客户端仍不能在 `user_message` 中指定或覆盖人格。

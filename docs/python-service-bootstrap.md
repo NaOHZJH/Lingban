@@ -118,3 +118,13 @@ README.md
 - 关闭阶段等待在途任务上限由 5 秒改为 1.5 秒（最坏 3 秒），为客户端 5 秒窗口留余量。
 - 新增 `tests/test_shutdown.py`（成功、Origin 拒绝、无回调、未就绪、GET 405）。
 - 当前 123 项测试及 `pip check` 通过；冒烟验证：带 Origin 的 POST 返回 403 且进程存活；正常关闭（含在途请求）约 0.3 秒退出、退出码 0、端口释放；SIGINT 退出码 0。
+
+## 2026-12-06 角色卡（人格 + 形象 + 情绪动作）
+
+- 新增 `src/ai_service/core/character.py`：角色卡 JSON 解析与校验（schema_version、id/version/name、内联或文件提示词、appearance、emotion_actions、大小/路径归属/重复键/UTF-8 约束）。
+- `config.py` 新增可选 `[character].card`，相对 `config.toml` 父目录解析；`--character-card` 可绝对路径覆盖，优先于配置。
+- `persona.py` 从角色卡加载 `persona_id/version/name/system_prompt`；未配置时仍使用内置资源。
+- `app.py` 启动时校验人格本身能放进上下文预算，放不下直接启动失败；`create_app` 接受命令行覆盖。
+- platform 启动服务时显式传 `--config`；角色卡同时驱动 platform 的形象选择与 pet 的情绪动作（C++ 侧见 `src/character/`、`src/platform/`、`src/pet/`）。
+- 文档：新增 `docs/character-card.md`；更新 README、会话数据结构与协议说明（协议不变）。
+- 当前 156 项 Python 测试通过；新增 `tests/test_character.py` 及配置/生命周期/CLI/协议回归用例。C++ 部分需在 Windows 构建并运行 `ctest` 复验。

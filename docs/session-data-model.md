@@ -27,7 +27,7 @@
 | `created_at` | string | UTC ISO 8601 时间 |
 | `emotion` | string 或 null | 助手情绪；用户消息为 null |
 
-固定人格由服务端独立维护，不作为普通历史消息存储；客户端不能通过用户消息覆盖人格或指定系统角色。
+人格由服务端从 `config.toml` 指定的角色卡加载（未指定时使用内置人格），不作为普通历史消息存储；客户端不能通过用户消息覆盖人格或指定系统角色。
 
 ## RequestState：运行中请求
 
@@ -74,4 +74,4 @@
 - 成功后整轮提交；取消、失败和生成期间断线的轮次不进入历史。
 - 断线只取消该连接发起的在途请求；已提交历史保留；重连沿用同一 `session_id` 可继续历史，不重放丢失片段。
 - 会话上限 100，空闲 30 分钟，历史 50 轮或 32,768 字符。
-- `persona_id` / `persona_version` 来自服务端内置只读资源 `src/ai_service/resources/persona/default.md`；客户端不可覆盖，会话创建时记录。
+- `persona_id` / `persona_version` 来自服务端启动时加载的角色卡（`config.toml` 的 `[character].card`）或内置资源 `src/ai_service/resources/persona/default.md`；客户端不可覆盖，会话创建时记录。

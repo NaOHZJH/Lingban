@@ -102,9 +102,9 @@ WebSocket 端点位于 `ws://127.0.0.1:8000/ws`，消息类型、字段、取消
 .\.venv\Scripts\python.exe -m pip check
 ```
 
-测试覆盖：配置加载与路径、协议解析与错误帧、内存会话与历史裁剪、上下文预算组装、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、关闭端点、非法启动参数非零退出、文件日志与请求记录、真实模型流式与用量捕获。
+测试覆盖：配置加载与路径、角色卡解析与校验、协议解析与错误帧、内存会话与历史裁剪、上下文预算组装、WebSocket 流式回复、取消、忙碌、重复请求、超时、断线清理、健康检查与生命周期、关闭端点、非法启动参数非零退出、文件日志与请求记录、真实模型流式与用量捕获。
 
-当前 123 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、`POST /shutdown` 优雅关闭（含在途请求，约 0.3 秒退出、退出码 0）、端口占用时非零退出、SIGINT 退出码 0 及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
+当前 156 项测试已通过；另外已验证真实 HTTP 健康检查、真实 WebSocket 流式回复与取消（uvicorn + `tools/mock_client.py`）、`POST /shutdown` 优雅关闭（含在途请求，约 0.3 秒退出、退出码 0）、端口占用时非零退出、SIGINT 退出码 0 及端口释放。交互终端的实际 Ctrl+C 键盘操作仍待手动验证，详细记录见工作清单。
 
 ## 日志与请求记录
 
@@ -152,8 +152,9 @@ src/ai_service/
   paths.py                 # 用户路径与资源路径
   logging_setup.py         # 文件日志与请求记录
   api/ws.py                # WebSocket 端点与请求任务
+  core/character.py        # 角色卡解析与校验
   core/context.py          # 上下文预算与消息组装
-  core/persona.py          # 人格加载
+  core/persona.py          # 人格加载（内置或角色卡）
   core/requests.py         # 连接、请求注册与取消
   core/sessions.py         # 内存会话与历史裁剪
   llm/base.py              # 异步 LLM 接口
@@ -166,6 +167,7 @@ tools/
   mock_client.py           # 开发用模拟客户端
 tests/
   test_app.py              # 健康检查及生命周期
+  test_character.py        # 角色卡解析与校验
   test_cli.py              # 启动参数与退出码
   test_config.py           # 配置与路径
   test_context.py          # 上下文预算与组装
@@ -174,20 +176,23 @@ tests/
   test_protocol.py         # 协议解析与帧
   test_sessions.py         # 会话、历史与人格
   test_ws.py               # WebSocket 端到端
+src/character/             # C++ 共享角色卡解析（platform/pet）
 docs/
+  character-card.md        # 角色卡契约
 pyproject.toml
 AGENTS.md                  # 项目执行约定
 ```
 
 ## 当前边界
 
-包含配置加载、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、上下文预算、文件日志/请求记录与情绪输出；不包含持久化存储、PyInstaller 打包和客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
+包含配置加载、角色卡（人格/形象/情绪动作）、WebSocket 通信、内存会话、真实模型调用（OpenAI 兼容接口）、上下文预算、文件日志/请求记录与情绪输出；不包含持久化存储、PyInstaller 打包和客户端进程集成。模拟客户端仅用于开发调试。通信协议与会话结构 v0.1 已确认。
 
 真实模型接入已实现：严格异步调用、流式读取、总时长超时与任务取消，错误映射为协议错误码。文件日志与请求记录已实现：应用事件落盘到 `logs/ai_service.log`，每个请求一条 JSON 元数据记录到 `logs/requests.jsonl`（不含对话正文）。情绪输出已实现：真实模型在回复末尾输出 `[emotion:<值>]` 标记，服务端解析并剥离该标记后发 `emotion` 帧；未输出合法标记时用规则分类兜底。上下文预算已实现：按 token 估算裁剪历史并预留输出上限（见「上下文预算」）；启发式压缩与滚动摘要留待后续。后续按持久化、打包与客户端进程集成逐步补充实现。正式交付计划使用 PyInstaller onedir，由 C++ 客户端启动；当前尚无打包产物或集成启动命令。
 
 ## 相关文档
 
 - [AI 服务端技术约束](docs/AI服务端技术约束.md)：已确认的技术选择与职责边界。
+- [角色卡 v1](docs/character-card.md)：人格、形象与情绪动作的统一契约。
 - [Python 服务骨架工作清单](docs/python-service-bootstrap.md)：骨架、配置、WebSocket 与验证记录。
 - [通信协议 v0.1](docs/communication-protocol.md)：已确认的消息类型、请求生命周期和错误语义。
 - [会话数据结构 v0.1](docs/session-data-model.md)：已确认的会话、请求状态和上下文规则。
@@ -202,7 +207,9 @@ AGENTS.md                  # 项目执行约定
 
 可用 `--data-dir <绝对路径>` 覆盖用户数据根目录（同时改变默认配置位置）；
 `--config <绝对路径>` 只覆盖配置文件位置。现有 `--port` 仍必填。
-不支持相对路径、自动生成配置、配置写回或热更新。
+`--character-card <绝对路径>` 可临时覆盖角色卡，优先于 `[character].card`。
+命令行路径参数要求绝对路径；只有 `[character].card` 允许相对 `config.toml` 所在目录。
+不支持自动生成配置、配置写回或热更新。
 
 `[model]` 必填 `base_url`、`model`；
 `api_key`（明文密钥）与 `api_key_env`（环境变量名）必须且只能提供一项。
@@ -210,13 +217,35 @@ AGENTS.md                  # 项目执行约定
 `context_window` 默认 32768（上下文窗口，至少 4096）；`max_output_tokens` 默认 1024（单次输出上限）；
 两者均为整数，且 `context_window` 必须比 `max_output_tokens` 大 1536 以上。用途见「上下文预算」。
 `[logging].level` 默认 INFO，支持 DEBUG、INFO、WARNING、ERROR、CRITICAL。
-配置未知字段、语法错误、缺失或无效字段、密钥缺失会导致启动失败。
+可选 `[character].card` 指向角色卡 JSON；省略时使用内置人格。
+配置未知字段、语法错误、缺失或无效字段、密钥缺失、角色卡无效都会导致启动失败。
 日志和数据目录自动创建并检查可写性；配置对象的 repr 与校验错误不输出密钥。
 
 当前健康检查表示配置、人格资源、目录和会话存储初始化完成，不验证真实模型服务可用性。
 日志同时输出到终端与 `logs/` 文件（`ai_service.log` 应用事件 + `requests.jsonl` 请求记录，详见「日志与请求记录」）；会话仅保存在内存，重启清空；尚无 PyInstaller 打包验收。
 真实模型通过配置的 `base_url`、`model`、`api_key` 接入，`--mock` 可切换到内置模拟模型；`base_url` 指向任意 OpenAI 兼容端点（DeepSeek、OpenAI、本地 vLLM/Ollama 等）。
 只读资源路径定位到包内 resources，人格资源已放入；PyInstaller 打包验收尚未进行。
+
+## 角色卡与切换（2026-12-06）
+
+角色卡把人格、桌宠形象和情绪动作绑定成一个整体；完整字段与校验规则见
+[角色卡 v1](docs/character-card.md)。
+
+```toml
+[character]
+card = "characters/lingban/card.json"
+```
+
+- 角色卡目录默认在 `%LOCALAPPDATA%\DesktopPet\characters\<id>\`，包含
+  `card.json`、可选的提示词文件和 `appearance\` 素材目录。
+- 未配置 `[character]` 时保持旧行为：内置“灵伴”人格、`platform.json` 里的形象、
+  不播放情绪动作。
+- platform 设置界面新增“角色卡”下拉与“导入角色卡…”：导入会复制到
+  `characters\<id>`，保存后按需重启 AI 服务与 pet。切换角色会清空后端内存会话。
+- 开发调试可用 `--character-card <绝对路径>` 只覆盖服务端人格；形象仍由
+  platform/pet 的启动参数决定。
+- AI 服务启动时校验卡内提示词能否放进当前上下文预算；放不下会直接启动失败。
+- 协议 v0.1 不变：客户端仍不能指定或覆盖人格。
 
 ## C++ 客户端对接
 
@@ -239,12 +268,12 @@ ctest --preset default
 `build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程都挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程。
 
 - 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
-- 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
-- 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前素材目录，`pets` 为添加过的目录，只登记路径、不复制）。
-- 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
-- `pet.exe` 接受绝对素材目录参数（也兼容原来的 `assets/<名字>`），素材读取改为宽路径 + 内存解码，中文目录名可用。
+- 设置窗口使用原生 Win32 控件，分三组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）、角色卡（下拉 + “导入角色卡…”）与桌宠设置（形象下拉框 + “添加桌宠文件夹”；选中角色卡时禁用）。保存后只重启配置发生变化的子进程；仅切换形象（无角色卡）不重启 AI 服务，并沿用原会话 ID。
+- 落盘：AI 设置与 `[character].card` 写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；旧模式下的桌宠选择写同目录 `platform.json`（`pet` 为当前素材目录，`pets` 为添加过的目录，只登记路径、不复制）；导入的角色卡复制到 `characters\<id>`。
+- 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。三种方式都显式传 `--config "<绝对路径>"`。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
+- `pet.exe` 接受绝对素材目录参数（也兼容原来的 `assets/<名字>`），素材读取改为宽路径 + 内存解码，中文目录名可用。由 platform 启动时还会追加 `--card <card.json>`：角色名进入窗口标题/气泡，情绪帧按卡内映射播放；单独运行且不带 `--card` 时保持旧行为。
 
-构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖。
+构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射、素材目录扫描与 `[character]` 保留由 `ctest` 的 `settings_tests` 覆盖，角色卡解析由 `character_tests` 覆盖。
 
 ## 平台配置保护（2026-12-05）
 
@@ -256,14 +285,15 @@ ctest --preset default
   settings.pending 在下次读取时触发恢复。恢复未成功时不会继续保存；
   请保留 .rollback 文件，成功恢复后自动清理。这是可恢复事务，不声称两份文件
   对外部读者同时原子可见，也不保证断电耐久性。
-- 仅修改素材列表无需重启；切换形象只重启 pet；AI 配置变化才重启后端。
-  更换形象会重建气泡界面，但后端仍保留原会话上下文。
+- 仅修改素材列表无需重启；无角色卡时切换形象只重启 pet；AI 配置或角色卡人格变化重启后端；
+  角色卡或形象素材变化重启 pet。切换角色卡会清空后端内存会话。
+  更换形象会重建气泡界面，但仅换形象时后端仍保留原会话上下文。
 - C++ 日志位于 %LOCALAPPDATA%\DesktopPet\logs。
   动画素材目录只读；每个素材路径的用户覆盖位于
   %LOCALAPPDATA%\DesktopPet\animations\<路径标识>\animation.conf。
   首次使用复制素材自带配置，或生成默认配置；后续优先读取用户覆盖。
   移动素材目录会使用新的路径标识。
-- 验证：MSVC Debug 全量构建、CTest 5 组、配置占用失败/回滚/中断恢复、
+- 验证：MSVC Debug 全量构建、CTest 6 组、配置占用失败/回滚/中断恢复、
   TOML 跨语言往返及无变化保存、动画配置不写素材目录。
   TOML 跨语言测试命令：
   .venv\Scripts\python.exe src/platform/tests/test_settings_interop.py build/src/platform/settings_tests.exe。

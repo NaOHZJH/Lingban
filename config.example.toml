@@ -13,3 +13,8 @@ max_output_tokens = 1024
 
 [logging]
 level = "INFO"
+
+# 可选：角色卡。省略时使用内置“灵伴”人格与 platform.json 里选择的形象。
+# 相对路径以本文件所在目录为基准；Windows 路径建议用正斜杠。
+# [character]
+# card = "characters/lingban/card.json"
