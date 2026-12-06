@@ -88,7 +88,7 @@ compile_commands.json
 
 # Editor and operating system files
 .idea/
-.vscode/*
+.vscode/
 !.vscode/extensions.json
 !.vscode/settings.example.json
 *.swp

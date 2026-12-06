@@ -1,4 +1,5 @@
 #include "include/settings_window.hpp"
+#include "resource.h"
 
 #include <shlobj.h>
 
@@ -85,6 +86,13 @@ bool SettingsWindow::create()
     cls.lpszClassName = WINDOW_CLASS;
     cls.hCursor = LoadCursorA(nullptr, IDC_ARROW); // 窗口类没有定义 UNICODE, IDC_ARROW 是窄宏
     cls.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    // 内嵌图标见 resources/lingban.rc; 资源缺失时保持系统默认
+    cls.hIcon = static_cast<HICON>(LoadImageW(cls.hInstance, MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
+                                              GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+                                              LR_DEFAULTCOLOR | LR_SHARED));
+    cls.hIconSm = static_cast<HICON>(LoadImageW(cls.hInstance, MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON,
+                                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                                LR_DEFAULTCOLOR | LR_SHARED));
     if (RegisterClassExW(&cls) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
     {
         logger.error("Settings", "RegisterClassEx failed: " + std::to_string(GetLastError()));

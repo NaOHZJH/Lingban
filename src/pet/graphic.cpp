@@ -16,6 +16,7 @@
 #include <GLFW/glfw3native.h>
 #include "include/host_message.hpp"
 #include "include/shader.hpp"
+#include "resource.h"
 
 namespace
 {
@@ -161,6 +162,15 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     ShowWindow(hwnd, SW_HIDE); // 夹一次隐藏/显示, 让 shell 立刻重算任务栏按钮
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (exStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    // 嵌入图标给 GLFW 窗口用 (工具窗口不占比任务栏, 但窗口类仍可能显示它)
+    const auto appIcon = [](int size) {
+        return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ICON1),
+                                             IMAGE_ICON, size, size, LR_DEFAULTCOLOR | LR_SHARED));
+    };
+    if (HICON big = appIcon(GetSystemMetrics(SM_CXICON)))
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
+    if (HICON small = appIcon(GetSystemMetrics(SM_CXSMICON)))
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
     // 宿主关闭请求走注册消息: 子类化窗口过程, 收到后让主循环自然收尾
     shutdownMessage = RegisterWindowMessageW(kShutdownMessage);
     shutdownWindow = window;

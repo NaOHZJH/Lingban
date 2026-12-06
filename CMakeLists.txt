@@ -45,6 +45,12 @@ option(DESKTOP_PET_BUILD_CLIENT "Build the C++ client libraries, CLI and tests" 
 option(DESKTOP_PET_BUILD_PLATFORM "Build the platform host (tray, settings, child processes)" ON)
 option(DESKTOP_PET_BUILD_TESTS "Build C++ tests (Debug only)" ON)
 
+# Windows 可执行文件资源: 图标 + 版本信息
+if(WIN32)
+  enable_language(RC)
+  set(DESKTOP_PET_RC_FILE "${CMAKE_SOURCE_DIR}/resources/lingban.rc")
+endif()
+
 # 单配置: 只有 Debug 生成测试/自检目标。
 # 多配置 VS: 目标必须存在, 用 EXCLUDE_FROM_DEFAULT_BUILD_<CONFIG> 排除非 Debug 配置。
 string(TOLOWER "${CMAKE_BUILD_TYPE}" DESKTOP_PET_BUILD_TYPE_LOWER)
@@ -126,6 +132,11 @@ if(DESKTOP_PET_BUILD_PLATFORM)
                  "${DESKTOP_PET_PLATFORM_DIR}/settings_window.cpp"
                  "${DESKTOP_PET_PLATFORM_DIR}/tray.cpp")
   desktop_pet_gui_app(desktop_pet_platform) # 无控制台窗口
+  if(WIN32)
+    target_sources(desktop_pet_platform PRIVATE "${DESKTOP_PET_RC_FILE}")
+    # rc 里的 ico 是相对路径, 编译器在 build 目录下执行
+    target_include_directories(desktop_pet_platform PRIVATE "${CMAKE_SOURCE_DIR}/resources")
+  endif()
   target_include_directories(desktop_pet_platform PRIVATE "${DESKTOP_PET_PLATFORM_DIR}"
                                                           "${CMAKE_SOURCE_DIR}/src/pet/include"
                                                           "${CMAKE_SOURCE_DIR}/third_party")

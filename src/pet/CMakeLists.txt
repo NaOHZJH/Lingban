@@ -47,7 +47,8 @@ target_include_directories(desktop_pet_pet_core
                            PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                   "${CMAKE_CURRENT_BINARY_DIR}/generated"
                                   "${CMAKE_SOURCE_DIR}/third_party/stb/include"
-                                  "${CMAKE_SOURCE_DIR}/third_party")
+                                  "${CMAKE_SOURCE_DIR}/third_party"
+                                  "${CMAKE_SOURCE_DIR}/resources")
 target_compile_features(desktop_pet_pet_core PUBLIC cxx_std_20)
 if(MSVC)
   # 源码里有 UTF-8 中文常量；限制在 C++ 免得传给汇编
@@ -66,6 +67,9 @@ endif()
 
 add_executable(desktop_pet_pet pet.cpp)
 target_link_libraries(desktop_pet_pet PRIVATE desktop_pet_pet_core)
+if(WIN32)
+  target_sources(desktop_pet_pet PRIVATE "${DESKTOP_PET_RC_FILE}")
+endif()
 desktop_pet_gui_app(desktop_pet_pet) # 无控制台窗口
 set_target_properties(desktop_pet_pet PROPERTIES OUTPUT_NAME pet
                      RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
