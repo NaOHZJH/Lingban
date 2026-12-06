@@ -38,7 +38,7 @@ def load_config(paths: ServicePaths) -> ServiceConfig:
         fail("TOML 语法错误，请检查配置文件")
     except OSError:
         fail("无法读取文件，请检查权限和路径")
-    if set(raw) - {"model", "logging"}:
+    if (set(raw) - {"model", "logging", "platform"}):
         fail("存在未知的顶层字段")
     model = raw.get("model")
     logging = raw.get("logging", {})

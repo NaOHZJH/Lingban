@@ -22,6 +22,12 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("secret-marker", repr(config))
         self.assertEqual(config.timeout_seconds, 60)
 
+    def test_platform_section_is_ignored(self):
+        self.paths.config.write_text(
+            VALID + '[platform]\npet = "D:/pets/fish"\npets = ["D:/pets/fish"]\n', encoding="utf-8"
+        )
+        self.assertEqual(load_config(self.paths).api_key, "secret-marker")
+
     def test_environment_key(self):
         self.paths.config.write_text(VALID.replace('api_key="secret-marker"', 'api_key_env="TEST_PET_KEY"'))
         with patch.dict(os.environ, {"TEST_PET_KEY": "env-secret"}):

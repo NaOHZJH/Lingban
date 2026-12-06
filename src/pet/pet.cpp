@@ -153,6 +153,7 @@ int main()
 
     Log logger;
     PersonaCard persona = loadPersonaCard(directory);
+    const std::wstring petName = persona.name; // Chat 会 move 走 persona, 名称先留一份
     Graphic graphic("Lingban Pet", logger);
     if (graphic.getStatus() == false)
     {
@@ -169,14 +170,14 @@ int main()
     const int width = graphic.getWidth();
     const int height = graphic.getHeight();
     Chat chat(logger, session, std::move(persona)); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
-    Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
+    Dialog dialog(window, logger, petName, [&chat](const std::wstring &text) { return chat.send(text); });
     if (dialog.getStatus() == false)
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
     }
     else if (behavior.hasError())
     {
-        dialog.appendNotice(L"桌宠：（behavior.conf 有误，使用默认行为）");
+        logger.warning("Pet", "behavior.conf has errors; using defaults");
     }
     // 托盘与进程托管都在 platform; 这里只保留 Esc 作为兜底退出
     Wander wander;
@@ -193,6 +194,7 @@ int main()
     unsigned int shownNext = 0;
     float shownMix = -1.0f;
     bool downBefore = false;
+    bool rightDownBefore = false;
     double pressX = 0, pressY = 0;
     auto pressStart = std::chrono::steady_clock::time_point{};
     auto lastClick = std::chrono::steady_clock::time_point{};
@@ -211,19 +213,9 @@ int main()
         {
             nextConfigCheck = now + std::chrono::seconds(1);
             if (anime.reloadConfig() == false)
-            {
                 logger.warning("Pet", "Config reload failed; keeping previous");
-                if (dialog.getStatus())
-                    dialog.appendNotice(L"桌宠：（配置有误，继续使用上一份）");
-            }
             if (behavior.poll() && behavior.hasError())
-            {
                 logger.warning("Pet", "behavior.conf reload failed; keeping previous");
-                if (dialog.getStatus())
-                    dialog.appendNotice(behavior.active()
-                        ? L"桌宠：（behavior.conf 有误，继续使用上一份行为）"
-                        : L"桌宠：（behavior.conf 有误，使用默认行为）");
-            }
         }
 
         // 窗口只包住角色, 拖动 = 移动窗口; 窗口内坐标要换算回屏幕坐标再求增量
@@ -263,6 +255,12 @@ int main()
         }
         downBefore = down;
 
+        // 右键: 松开时弹菜单; 按下就弹的话, 同一次右键的松开会被菜单当作选择而立刻关掉
+        const bool rightDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+        if (rightDown == false && rightDownBefore && dialog.getStatus())
+            dialog.showContextMenu();
+        rightDownBefore = rightDown;
+
         // 按住够 DRAG_HOLD 才开始拖动: 起拖时以当前光标为基准, 不补这段时间里挪过的位移
         if (dragging == false && down && now - pressStart >= DRAG_HOLD)
         {
@@ -295,7 +293,7 @@ int main()
             wander.rest(now);
 
         dialog.follow(); // 气泡和输入框跟着桌宠走
-        chat.pump([&dialog, &pendingEmotion](const Chat::Event &event) {
+        chat.pump([&dialog, &pendingEmotion, &logger](const Chat::Event &event) {
             switch (event.type)
             {
             case Chat::Event::Type::kTextDelta:
@@ -307,12 +305,12 @@ int main()
             case Chat::Event::Type::kError:
                 pendingEmotion.clear();
                 dialog.replyEnd(); // 回复写到一半出错时先把这行收尾
-                dialog.appendNotice(L"桌宠：（" + event.text + L"）");
+                logger.error("Chat", utf8FromWide(event.text));
                 break;
             case Chat::Event::Type::kDisconnected:
                 pendingEmotion.clear();
                 dialog.replyEnd();
-                dialog.appendNotice(L"桌宠：（与后端的连接断开，正在重新寻找）");
+                logger.warning("Chat", "backend disconnected; rescanning");
                 break;
             case Chat::Event::Type::kEmotion:
                 pendingEmotion = event.emotion;
@@ -320,8 +318,8 @@ int main()
             }
         });
         std::wstring notice;
-        if (chat.takeNotice(notice) && dialog.getStatus())
-            dialog.appendNotice(L"桌宠：（" + notice + L"）");
+        if (chat.takeNotice(notice))
+            logger.warning("Chat", utf8FromWide(notice));
 
         const Chat::State chatState = chat.state();
         if (chatState != lastChatState)

@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 
 namespace
@@ -16,27 +17,60 @@ namespace
     const wchar_t *BUBBLE_CLASS = L"LingbanBubble";
     const int inputId = 1001;
     const int bubbleId = 1002;
-    const int maxBubbleLines = 8; // 气泡最高 8 行, 再多就滚动
-    const int maxInputLines = 4;  // 输入框最高 4 行, 再多就靠 ES_AUTOVSCROLL 跟着光标走
-    const int bubbleAlpha = 210;  // 气泡不透明度 0-255, 越小越透; acrylic 与半透明两条路径共用
+    const int historyId = 1003;
+    const int maxBubbleLines = 8;   // 输出气泡最高 8 行, 再多就滚动
+    const int maxHistoryLines = 20; // 历史大气泡最高 20 行, 再多就滚动
+    const int minHistoryLines = 6;  // 历史大气泡至少 6 行, 看起来是一块独立面板
+    const int maxInputLines = 4;    // 输入框最高 4 行, 再多就靠 ES_AUTOVSCROLL 跟着光标走
+    const int bubbleAlpha = 210;    // 气泡不透明度 0-255, 越小越透; acrylic 与半透明两条路径共用
 
     HWND inputWindow = nullptr;
     HWND inputEdit = nullptr;
-    HWND bubbleWindow = nullptr;
+    HWND bubbleWindow = nullptr; // 输出气泡: 只放最后一次回复
     HWND bubbleEdit = nullptr;
+    HWND historyWindow = nullptr; // 历史大气泡: 我：/ <桌宠名>：
+    HWND historyEdit = nullptr;
     HWND petWindow = nullptr;
     HFONT font = nullptr;
     WNDPROC inputEditProcOld = nullptr;
     WNDPROC bubbleEditProcOld = nullptr;
+    WNDPROC historyEditProcOld = nullptr;
     bool acrylic = false; // 气泡背景: true=系统磨砂, false=layered 半透明
     int lastPetX = 0, lastPetY = 0; // 上次摆放时桌宠的位置, 没动就不用重摆
-    bool replyOpen = false; // 当前这段桌宠回复还没写换行
+    bool replyOpen = false; // 当前这段桌宠回复还没结束
+    bool outputHidden = false; // 用户手动收起输出气泡; 后续流式片段不再强制弹出
     std::function<SendResult(const std::wstring &)> sendHandler; // Dialog 构造时注入的发送口
+    std::wstring petNameText = L"灵伴"; // 历史里的输出前缀
+    std::wstring replyBuffer;           // 本轮回复累积, replyEnd 时写入历史
+    std::wstring historyText;           // 我：... / <桌宠名>：...
 
     int padPx = 0;         // 内边距(物理像素)
     int lineHeightPx = 0;  // 行高(物理像素)
     int textWidthPx = 0;   // 20 个中文字的宽度
-    int bubbleWidthPx = 0; // 气泡控件宽(含滚动条)
+    int bubbleWidthPx = 0; // 输出气泡控件宽(含滚动条)
+    int historyWidthPx = 0; // 历史气泡控件宽(约 40 个中文字, 含滚动条)
+
+    // 系统 EDIT 类不带 CS_DBLCLKS, 按两次按下的时间/位移自行判定双击
+    struct ClickTracker
+    {
+        bool down = false;
+        DWORD time = 0;
+        POINT point{};
+    };
+    ClickTracker outputClick, historyClick;
+
+    bool consumeDoubleClick(ClickTracker &tracker)
+    {
+        POINT point{};
+        GetCursorPos(&point);
+        const DWORD now = GetTickCount();
+        const bool doubled = tracker.down && now - tracker.time < 400 &&
+                             std::abs(point.x - tracker.point.x) < 4 && std::abs(point.y - tracker.point.y) < 4;
+        tracker.down = doubled == false;
+        tracker.time = now;
+        tracker.point = point;
+        return doubled;
+    }
 
     void applyRounded(HWND hwnd, int width, int height, int radius);
 
@@ -81,33 +115,27 @@ namespace
         return value != 0;
     }
 
-    void hideAll()
+    // 按行数长高; 输出气泡从 1 行起, 历史气泡至少 minLines
+    void resizeBubble(HWND window, HWND edit, int width, int minLines, int maxLines)
     {
-        ShowWindow(bubbleWindow, SW_HIDE);
-        ShowWindow(inputWindow, SW_HIDE);
-    }
-
-    void growBubble()
-    {
-        const int lines = (int)SendMessageW(bubbleEdit, EM_GETLINECOUNT, 0, 0);
-        const int visible = std::min(lines, maxBubbleLines);
+        const int lines = (int)SendMessageW(edit, EM_GETLINECOUNT, 0, 0);
+        const int visible = std::max(minLines, std::min(lines, maxLines));
         const int height = visible * lineHeightPx + padPx * 2;
         RECT rect{};
-        GetWindowRect(bubbleWindow, &rect);
+        GetWindowRect(window, &rect);
         if (rect.bottom - rect.top == height)
             return;
         // 底边固定, 向上长高; 子控件跟着窗口长, 圆角(region 回退路径)也要重建
-        SetWindowPos(bubbleWindow, HWND_TOPMOST, rect.left, rect.bottom - height, rect.right - rect.left, height,
+        SetWindowPos(window, HWND_TOPMOST, rect.left, rect.bottom - height, rect.right - rect.left, height,
                      SWP_NOACTIVATE);
-        SetWindowPos(bubbleEdit, nullptr, 0, 0, bubbleWidthPx, height - padPx * 2,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        applyRounded(bubbleWindow, rect.right - rect.left, height, padPx);
-        InvalidateRect(bubbleEdit, nullptr, TRUE); // 向上长高露出的新区域可能是旧字迹, 整块重画
-        UpdateWindow(bubbleEdit);
+        SetWindowPos(edit, nullptr, 0, 0, width, height - padPx * 2, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        applyRounded(window, rect.right - rect.left, height, padPx);
+        InvalidateRect(edit, nullptr, TRUE); // 向上长高露出的新区域可能是旧字迹, 整块重画
+        UpdateWindow(edit);
     }
 
-    // 往气泡末尾插文本(不带换行): 整行和流式片段都走这里
-    void insertText(const std::wstring &text)
+    // 往输出气泡末尾插流式片段
+    void insertOutput(const std::wstring &text)
     {
         SendMessageW(bubbleEdit, EM_SETREADONLY, FALSE, 0); // 只读框不接受 EM_REPLACESEL, 插入前临时解锁
         const int length = GetWindowTextLengthW(bubbleEdit);
@@ -115,31 +143,43 @@ namespace
         SendMessageW(bubbleEdit, EM_REPLACESEL, FALSE, (LPARAM)text.c_str());
         SendMessageW(bubbleEdit, EM_SCROLLCARET, 0, 0);
         SendMessageW(bubbleEdit, EM_SETREADONLY, TRUE, 0);
-        growBubble();
-        // 高度没变时 growBubble 提前返回; layered 窗口的增量改动会留残影, 这里整块刷一次
+        resizeBubble(bubbleWindow, bubbleEdit, bubbleWidthPx, 1, maxBubbleLines);
+        // 高度没变时 resizeBubble 提前返回; layered 窗口的增量改动会留残影, 这里整块刷一次
         InvalidateRect(bubbleEdit, nullptr, TRUE);
         UpdateWindow(bubbleEdit);
     }
 
-    void append(const std::wstring &line) { insertText(line + L"\r\n"); }
+    // 新一轮回复开始: 清掉上一次输出, 输出气泡只保留最后一次
+    void clearOutput()
+    {
+        SendMessageW(bubbleEdit, EM_SETREADONLY, FALSE, 0);
+        SetWindowTextW(bubbleEdit, L"");
+        SendMessageW(bubbleEdit, EM_SETREADONLY, TRUE, 0);
+        resizeBubble(bubbleWindow, bubbleEdit, bubbleWidthPx, 1, maxBubbleLines);
+    }
 
     void placeInput();
-    void placeBubble();
+    void placeOutput();
+    void placeHistory();
     void growInput();
 
-    void showBubble()
+    void showOutput()
     {
-        if (IsWindowVisible(bubbleWindow) != FALSE)
+        if (outputHidden || IsWindowVisible(bubbleWindow) != FALSE)
             return;
-        placeBubble();
+        placeOutput();
         ShowWindow(bubbleWindow, SW_SHOWNOACTIVATE);
     }
 
-    // 本地提示行: 错误、断线这类不是模型回复的内容
-    void notifyLine(const std::wstring &line)
+    // 历史内容变化时重写文本; 是否显示由菜单/双击决定
+    void refreshHistory()
     {
-        showBubble();
-        append(line);
+        if (historyEdit == nullptr)
+            return;
+        SendMessageW(historyEdit, EM_SETREADONLY, FALSE, 0);
+        SetWindowTextW(historyEdit, historyText.empty() ? L"暂无对话" : historyText.c_str());
+        SendMessageW(historyEdit, EM_SETREADONLY, TRUE, 0);
+        resizeBubble(historyWindow, historyEdit, historyWidthPx, minHistoryLines, maxHistoryLines);
     }
 
     void send()
@@ -151,20 +191,10 @@ namespace
         const int copied = GetWindowTextW(inputEdit, text.data(), length + 1);
         text.resize(static_cast<std::size_t>(copied));
         const SendResult result = sendHandler(text);
-        if (result == SendResult::kNotConnected)
-        {
-            notifyLine(L"桌宠：（正在寻找后端服务，稍后再发一次）");
-            return; // 输入保留, 连上后直接重发
-        }
-        if (result == SendResult::kBusy)
-        {
-            notifyLine(L"桌宠：（还在回复上一条，请稍候）");
-            return;
-        }
         if (result != SendResult::kSent)
-            return; // 校验失败的细节由 kError 事件给出, 不在这里重复提示
-        showBubble();
-        append(L"你：" + text);
+            return; // 输入保留; 未连接/忙碌/校验失败都不在气泡里提示
+        historyText += L"我：" + text + L"\r\n"; // 输入只进历史, 气泡仍只显示回复
+        refreshHistory();
         SetWindowTextW(inputEdit, L"");
         growInput(); // WM_SETTEXT 不一定发 EN_CHANGE, 自己把输入窗收回一行
     }
@@ -194,7 +224,7 @@ namespace
             }
             break;
         case WM_CLOSE:
-            hideAll();
+            ShowWindow(hwnd, SW_HIDE);
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -221,6 +251,11 @@ namespace
         case WM_CLOSE:
             ShowWindow(hwnd, SW_HIDE);
             return 0;
+        case WM_LBUTTONDBLCLK:
+            if (hwnd == bubbleWindow)
+                outputHidden = true;
+            ShowWindow(hwnd, SW_HIDE); // 双击气泡单独收起
+            return 0;
         }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
@@ -240,16 +275,34 @@ namespace
             return 0; // Enter 已在 WM_KEYDOWN 处理过, 别让 Edit 控件再响一声
         if (msg == WM_KEYDOWN && wparam == VK_ESCAPE)
         {
-            hideAll();
+            ShowWindow(inputWindow, SW_HIDE); // 只收输入框, 气泡各自独立
             return 0;
         }
         return CallWindowProcW(inputEditProcOld, hwnd, msg, wparam, lparam);
     }
 
-    // 气泡框: layered 窗口上的增量滚动会留下上一次的字迹(看起来像两行叠在一起), 滚动后整块重画
+    // 气泡框: layered 窗口上的增量滚动会留下上一次的字迹; 双击只收起所属气泡
     LRESULT CALLBACK bubbleEditProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     {
+        if (msg == WM_LBUTTONDOWN && consumeDoubleClick(outputClick))
+        {
+            outputHidden = true;
+            ShowWindow(bubbleWindow, SW_HIDE);
+        }
         const LRESULT result = CallWindowProcW(bubbleEditProcOld, hwnd, msg, wparam, lparam);
+        if (msg == WM_VSCROLL || msg == WM_MOUSEWHEEL || msg == WM_KEYDOWN)
+        {
+            InvalidateRect(hwnd, nullptr, TRUE);
+            UpdateWindow(hwnd);
+        }
+        return result;
+    }
+
+    LRESULT CALLBACK historyEditProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+    {
+        if (msg == WM_LBUTTONDOWN && consumeDoubleClick(historyClick))
+            ShowWindow(historyWindow, SW_HIDE);
+        const LRESULT result = CallWindowProcW(historyEditProcOld, hwnd, msg, wparam, lparam);
         if (msg == WM_VSCROLL || msg == WM_MOUSEWHEEL || msg == WM_KEYDOWN)
         {
             InvalidateRect(hwnd, nullptr, TRUE);
@@ -278,24 +331,54 @@ namespace
         SetWindowPos(inputWindow, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
-    // 气泡贴在桌宠侧边: 优先右边, 右边放不下换左边, 垂直与桌宠居中
-    void placeBubble()
+    // 气泡贴桌宠: preferRight 决定优先侧, 放不下换另一侧, 垂直居中
+    void placeBeside(HWND window, bool preferRight)
     {
         RECT pet{}, self{};
         GetWindowRect(petWindow, &pet);
-        GetWindowRect(bubbleWindow, &self);
+        GetWindowRect(window, &self);
         MONITORINFO info{};
         info.cbSize = sizeof(info);
         if (!GetMonitorInfoW(MonitorFromWindow(petWindow, MONITOR_DEFAULTTONEAREST), &info))
             return;
         const int width = self.right - self.left, height = self.bottom - self.top;
-        int x = (int)pet.right + 8;
-        if (x + width > (int)info.rcWork.right)
-            x = (int)pet.left - width - 8;
+        int x = preferRight ? (int)pet.right + 8 : (int)pet.left - width - 8;
+        if (x < info.rcWork.left || x + width > info.rcWork.right)
+            x = preferRight ? (int)pet.left - width - 8 : (int)pet.right + 8;
         int y = (int)pet.top + ((int)(pet.bottom - pet.top) - height) / 2;
         x = std::clamp(x, (int)info.rcWork.left, std::max((int)info.rcWork.left, (int)info.rcWork.right - width));
         y = std::clamp(y, (int)info.rcWork.top, std::max((int)info.rcWork.top, (int)info.rcWork.bottom - height));
-        SetWindowPos(bubbleWindow, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(window, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    void placeOutput() { placeBeside(bubbleWindow, true); }
+
+    // 历史大气泡优先在左侧; 和输出气泡重叠时挪到桌宠上方
+    void placeHistory()
+    {
+        placeBeside(historyWindow, false);
+        if (IsWindowVisible(bubbleWindow) == FALSE)
+            return;
+        RECT output{}, history{};
+        GetWindowRect(bubbleWindow, &output);
+        GetWindowRect(historyWindow, &history);
+        RECT overlap{};
+        if (IntersectRect(&overlap, &output, &history) == FALSE)
+            return;
+        RECT pet{};
+        GetWindowRect(petWindow, &pet);
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(MonitorFromWindow(petWindow, MONITOR_DEFAULTTONEAREST), &info))
+            return;
+        const int width = history.right - history.left, height = history.bottom - history.top;
+        int x = (int)pet.left + ((int)(pet.right - pet.left) - width) / 2;
+        int y = (int)pet.top - height - 8;
+        if (y < info.rcWork.top)
+            y = (int)pet.bottom + 8;
+        x = std::clamp(x, (int)info.rcWork.left, std::max((int)info.rcWork.left, (int)info.rcWork.right - width));
+        y = std::clamp(y, (int)info.rcWork.top, std::max((int)info.rcWork.top, (int)info.rcWork.bottom - height));
+        SetWindowPos(historyWindow, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     // 输入框折行后按行数长高(封顶 maxInputLines), 再重新贴回桌宠
@@ -324,9 +407,12 @@ namespace
     }
 } // namespace
 
-Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const std::wstring &)> sender)
+Dialog::Dialog(GLFWwindow *window, Log &logger, std::wstring petName,
+               std::function<SendResult(const std::wstring &)> sender)
 {
     sendHandler = std::move(sender);
+    if (petName.empty() == false)
+        petNameText = std::move(petName);
     petWindow = glfwGetWin32Window(window);
     const UINT dpi = GetDpiForWindow(petWindow);
     HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -354,6 +440,7 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
     lineHeightPx = metrics.tmHeight;
     textWidthPx = glyph.cx * 20;
     bubbleWidthPx = textWidthPx + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) + 6; // 滚动条 + 编辑控件内部边距
+    historyWidthPx = textWidthPx * 2 + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) + 6; // 大气泡约 40 个中文字宽
 
     acrylic = transparencyEnabled();
 
@@ -368,6 +455,7 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
     WNDCLASSEXW bubbleCls{};
     bubbleCls.cbSize = sizeof(bubbleCls);
     bubbleCls.lpfnWndProc = bubbleWindowProc;
+    bubbleCls.style = CS_DBLCLKS; // 双击气泡(空白边距也算)单独收起
     bubbleCls.hInstance = instance;
     bubbleCls.hCursor = LoadCursorA(nullptr, IDC_ARROW);
     bubbleCls.lpszClassName = BUBBLE_CLASS;
@@ -378,6 +466,8 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
     const int inputWidth = textWidthPx + padPx * 2;
     const int inputHeight = lineHeightPx + padPx * 2;
     const int bubbleWindowWidth = bubbleWidthPx + padPx * 2;
+    const int historyWindowWidth = historyWidthPx + padPx * 2;
+    const int historyHeight = minHistoryLines * lineHeightPx + padPx * 2;
 
     // 任务栏/Alt+Tab 只收无主顶层窗口: 与桌宠窗口一样标成 tool window (见 graphic.cpp)
     const DWORD dialogStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
@@ -386,7 +476,10 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
     // layered 必须在创建时就带上(本机实测显示后再加样式不生效)
     bubbleWindow = CreateWindowExW(dialogStyle | (acrylic ? 0 : WS_EX_LAYERED), BUBBLE_CLASS, L"灵伴",
                                    WS_POPUP, 0, 0, bubbleWindowWidth, inputHeight, nullptr, nullptr, instance, nullptr);
-    if (inputWindow == nullptr || bubbleWindow == nullptr)
+    historyWindow = CreateWindowExW(dialogStyle | (acrylic ? 0 : WS_EX_LAYERED), BUBBLE_CLASS, L"灵伴",
+                                    WS_POPUP, 0, 0, historyWindowWidth, historyHeight, nullptr, nullptr, instance,
+                                    nullptr);
+    if (inputWindow == nullptr || bubbleWindow == nullptr || historyWindow == nullptr)
     {
         logger.error("Dialog", "CreateWindowEx failed: " + std::to_string(GetLastError()));
         return;
@@ -398,33 +491,42 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
                                  WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
                                  padPx, padPx, bubbleWidthPx, lineHeightPx, bubbleWindow, (HMENU)bubbleId, instance,
                                  nullptr);
-    if (inputEdit == nullptr || bubbleEdit == nullptr)
+    historyEdit = CreateWindowExW(0, L"EDIT", L"",
+                                  WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
+                                  padPx, padPx, historyWidthPx, historyHeight - padPx * 2, historyWindow,
+                                  (HMENU)historyId, instance, nullptr);
+    if (inputEdit == nullptr || bubbleEdit == nullptr || historyEdit == nullptr)
     {
         logger.error("Dialog", "CreateWindowEx(EDIT) failed: " + std::to_string(GetLastError()));
         return;
     }
     SendMessageW(inputEdit, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(bubbleEdit, WM_SETFONT, (WPARAM)font, TRUE);
+    SendMessageW(historyEdit, WM_SETFONT, (WPARAM)font, TRUE);
     // 去掉内部边距, 保证 20 字正好一行(输入框靠它折行, 气泡靠它不提前折行)
     SendMessageW(inputEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
     SendMessageW(bubbleEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
+    SendMessageW(historyEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
     inputEditProcOld = (WNDPROC)SetWindowLongPtrW(inputEdit, GWLP_WNDPROC, (LONG_PTR)inputEditProc);
     bubbleEditProcOld = (WNDPROC)SetWindowLongPtrW(bubbleEdit, GWLP_WNDPROC, (LONG_PTR)bubbleEditProc);
+    historyEditProcOld = (WNDPROC)SetWindowLongPtrW(historyEdit, GWLP_WNDPROC, (LONG_PTR)historyEditProc);
 
     applyRounded(inputWindow, inputWidth, inputHeight, padPx);
     applyRounded(bubbleWindow, bubbleWindowWidth, inputHeight, padPx);
+    applyRounded(historyWindow, historyWindowWidth, historyHeight, padPx);
 
     if (acrylic)
     {
-        if (enableAcrylic(bubbleWindow) == false)
+        if (enableAcrylic(bubbleWindow) == false || enableAcrylic(historyWindow) == false)
         {
             acrylic = false; // 窗口不是 layered, 无法再退半透明, 只能退不透明白底
-            logger.warning("Dialog", "Acrylic unavailable, bubble uses solid background");
+            logger.warning("Dialog", "Acrylic unavailable, bubbles use solid background");
         }
     }
     else
     {
-        SetLayeredWindowAttributes(bubbleWindow, 0, bubbleAlpha, LWA_ALPHA); // 半透明白(见 bubbleAlpha)
+        SetLayeredWindowAttributes(bubbleWindow, 0, bubbleAlpha, LWA_ALPHA);   // 半透明白(见 bubbleAlpha)
+        SetLayeredWindowAttributes(historyWindow, 0, bubbleAlpha, LWA_ALPHA);
     }
     logger.info("Dialog", acrylic ? "Bubble: acrylic" : "Bubble: translucent");
 
@@ -433,6 +535,8 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
 
 Dialog::~Dialog()
 {
+    if (historyWindow != nullptr)
+        DestroyWindow(historyWindow);
     if (bubbleWindow != nullptr)
         DestroyWindow(bubbleWindow);
     if (inputWindow != nullptr)
@@ -447,7 +551,7 @@ void Dialog::toggle()
         return;
     if (IsWindowVisible(inputWindow))
     {
-        hideAll();
+        ShowWindow(inputWindow, SW_HIDE); // 双击桌宠只收输入框, 气泡各自独立
         return;
     }
 
@@ -455,11 +559,6 @@ void Dialog::toggle()
     ShowWindow(inputWindow, SW_SHOW);
     SetForegroundWindow(inputWindow);
     SetFocus(inputEdit);
-    if (SendMessageW(bubbleEdit, WM_GETTEXTLENGTH, 0, 0) > 0) // 有历史消息就把气泡一起摆出来
-    {
-        placeBubble();
-        ShowWindow(bubbleWindow, SW_SHOWNOACTIVATE);
-    }
 }
 
 void Dialog::follow()
@@ -467,8 +566,9 @@ void Dialog::follow()
     if (bubbleWindow == nullptr)
         return;
     const bool inputVisible = IsWindowVisible(inputWindow) != FALSE;
-    const bool bubbleVisible = IsWindowVisible(bubbleWindow) != FALSE;
-    if (inputVisible == false && bubbleVisible == false)
+    const bool outputVisible = IsWindowVisible(bubbleWindow) != FALSE;
+    const bool historyVisible = IsWindowVisible(historyWindow) != FALSE;
+    if (inputVisible == false && outputVisible == false && historyVisible == false)
         return; // 都收起时不用跟着走
     RECT pet{};
     GetWindowRect(petWindow, &pet);
@@ -478,8 +578,10 @@ void Dialog::follow()
     lastPetY = pet.top;
     if (inputVisible)
         placeInput();
-    if (bubbleVisible)
-        placeBubble();
+    if (outputVisible)
+        placeOutput();
+    if (historyVisible)
+        placeHistory();
 }
 
 bool Dialog::hovered()
@@ -491,7 +593,7 @@ bool Dialog::hovered()
         return false;
     // layered 窗口按逐像素 alpha 命中, 压在角色的透明区会落到下层窗口; 子控件只认根窗口
     const HWND hit = GetAncestor(WindowFromPoint(point), GA_ROOT);
-    return hit == petWindow || hit == inputWindow || hit == bubbleWindow;
+    return hit == petWindow || hit == inputWindow || hit == bubbleWindow || hit == historyWindow;
 }
 
 bool Dialog::visible() const
@@ -503,8 +605,11 @@ void Dialog::replyChunk(const std::wstring &text)
 {
     if (bubbleEdit == nullptr || text.empty())
         return;
-    showBubble();
-    insertText(replyOpen ? text : L"桌宠：" + text); // 首片段补说话人前缀
+    if (replyOpen == false)
+        clearOutput(); // 新一轮: 输出气泡只保留最后一次回复
+    showOutput();
+    replyBuffer += text;
+    insertOutput(text); // 气泡只放桌宠回复本身, 不加说话人前缀
     replyOpen = true;
 }
 
@@ -513,12 +618,70 @@ void Dialog::replyEnd()
     if (bubbleEdit == nullptr || replyOpen == false)
         return;
     replyOpen = false;
-    insertText(L"\r\n");
+    if (replyBuffer.empty() == false)
+    {
+        historyText += petNameText + L"：" + replyBuffer + L"\r\n\r\n";
+        replyBuffer.clear();
+        refreshHistory();
+    }
 }
 
-void Dialog::appendNotice(const std::wstring &text)
+void Dialog::showHistory()
 {
-    if (bubbleEdit == nullptr)
+    if (historyEdit == nullptr)
         return;
-    notifyLine(text);
+    refreshHistory();
+    placeHistory();
+    ShowWindow(historyWindow, SW_SHOWNOACTIVATE);
+    const int length = GetWindowTextLengthW(historyEdit);
+    SendMessageW(historyEdit, EM_SETSEL, (WPARAM)length, (LPARAM)length);
+    SendMessageW(historyEdit, EM_SCROLLCARET, 0, 0);
+    InvalidateRect(historyEdit, nullptr, TRUE);
+    UpdateWindow(historyEdit);
+}
+
+void Dialog::showContextMenu()
+{
+    if (petWindow == nullptr)
+        return;
+    HMENU menu = CreatePopupMenu();
+    if (menu == nullptr)
+        return;
+    const bool outputVisible = IsWindowVisible(bubbleWindow) != FALSE;
+    const bool historyVisible = IsWindowVisible(historyWindow) != FALSE;
+    AppendMenuW(menu, MF_STRING, 1, L"查看历史对话");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 2, outputVisible ? L"输出气泡：隐藏" : L"输出气泡：显示");
+    AppendMenuW(menu, MF_STRING, 3, historyVisible ? L"历史气泡：隐藏" : L"历史气泡：显示");
+
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    SetForegroundWindow(petWindow); // 不设前台时 TrackPopupMenu 关不掉
+    const int command = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.x, cursor.y, 0,
+                                            petWindow, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(petWindow, WM_NULL, 0, 0);
+
+    if (command == 1)
+        showHistory();
+    else if (command == 2)
+    {
+        if (outputVisible)
+        {
+            outputHidden = true;
+            ShowWindow(bubbleWindow, SW_HIDE);
+        }
+        else
+        {
+            outputHidden = false;
+            showOutput();
+        }
+    }
+    else if (command == 3)
+    {
+        if (historyVisible)
+            ShowWindow(historyWindow, SW_HIDE);
+        else
+            showHistory();
+    }
 }

@@ -19,6 +19,7 @@ struct PersonaCard
     std::string version;
     std::string prompt;
     std::string error; // 面向用户的原因，绝不包含人格正文
+    std::wstring name; // 历史对话里显示的桌宠名，来自首个 "# xxx 角色卡" 标题，缺省“灵伴”
 };
 
 enum class PersonaApplyResult

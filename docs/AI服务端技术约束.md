@@ -19,7 +19,7 @@
 | 模拟客户端 | 仅作为开发调试与验收工具，不作为交付产物，不打入正式安装包 |
 | 后端打包工具 | PyInstaller 单文件（2026-12-06 确认仅保留这一条打包路径） |
 | 后端产物形式 | 使用单文件模式（onefile），交付单个可执行程序，资源与依赖打包在内 |
-| 配置位置 | 配置文件保存在本机用户数据目录，与程序安装目录分离 |
+| 配置位置 | 单一 `settings.conf` 与 `platform.exe` 同目录（构建根目录），由 platform 维护并传给服务；日志与数据仍在用户数据目录 |
 | 运行数据位置 | 日志与持久化数据放在用户数据目录；程序及只读资源随安装包分发 |
 | 配置加载时机 | 服务端启动时读取配置文件 |
 | 变更规则 | 如需调整或补充，先提示用户并获得确认，再进行改动 |
@@ -217,4 +217,11 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 - platform 以与 pet 相同的方式托管服务：从 `platform.exe` 同目录拉起 `ai_service.exe`，挂进 Job Object，退出走 `/shutdown` + 5 秒兜底。
 - 打包依赖只在 `packaging` extra：`pyinstaller>=6.11,<7`；Nuitka 已从依赖中移除。
 - 单文件代价：启动先解压到 `%TEMP%`（首启约 1–2 秒），部分杀软可能拦截首次运行；目录模式启动更快，但产物是文件夹而非三个并列 exe。
+
+## 2026-12-07 platform 设置与桌宠菜单确认
+
+- 设置持久化为单一 `settings.conf`，放在 `platform.exe` 同目录（构建根目录），不再写 `%LOCALAPPDATA%\DesktopPet\config.toml` / `platform.json`；`[model]` / `[logging]` 供服务读取，`[platform]` 存 `pet` 与 `pets`。
+- platform 拉起服务时追加 `--config "<platform.exe 目录>\settings.conf"`（单文件产物、venv、py 三条路径一致）；ai_service 允许并忽略 `[platform]` 顶层段，其余未知字段仍报错。
+- 首次启动 `settings.conf` 不存在时，从旧 `config.toml` 与 `platform.json` 迁移，旧文件保留不删。
+- 桌宠输出与历史拆成两个气泡：输出气泡只保留最后一次回复；历史大气泡显示 `我：` / `<桌宠名>：`。双击某个气泡只隐藏该气泡，右键桌宠菜单可分别显示/隐藏两个气泡；历史仅本次运行内保存。
 - DeepSeek 默认地址改为官方 `https://api.deepseek.com`；旧 `/v1` 与尾斜杠仍识别为 DeepSeek。platform 启动时把旧 `deepseek-chat` / `deepseek-v4-flash` 迁移为 `deepseek-flash`，`deepseek-reasoner` 迁移为 `deepseek-v4-pro`，并原子写回 `config.toml`；失败只记 Warning。

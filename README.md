@@ -140,7 +140,7 @@ curl.exe -i -X POST http://127.0.0.1:8000/persona -H "Content-Type: application/
 
 `$BUILD$/assets/<角色名>/persona.md` 是角色卡：pet 在 WebSocket 握手后、发送第一条用户消息前，读取该文件并通过本机 `POST /persona` 预置为 system prompt。该流程使用已确认的 HTTP 控制面，不改变 WebSocket 协议 v0.1、会话结构或 platform 生命周期。
 
-- 格式：UTF-8（可带 BOM，读取时剥掉），不超过 256 KiB；整个文件作为 system prompt，不做 front matter 解析。
+- 格式：UTF-8（可带 BOM，读取时剥掉），不超过 256 KiB；整个文件作为 system prompt，不做 front matter 解析。首个 `# xxx 角色卡` 标题里的 `xxx` 用作历史对话里的桌宠名，缺省“灵伴”。
 - 全局输出约定必须写进每个 persona.md，服务不会追加。建议模板：
 
   ```markdown
@@ -278,10 +278,11 @@ AGENTS.md                  # 项目执行约定
 
 ## 配置与路径（2026-11-29）
 
-当前启动必须提供有效的 TOML 配置。Windows 默认读取
-`%LOCALAPPDATA%\DesktopPet\config.toml`，日志目录为同级 `logs`，持久化数据目录为同级 `data`。
-先将仓库的 `config.example.toml` 复制到该位置，再填写模型地址、模型名和密钥。
-示例中的地址和密钥只是占位值，不能用于真实模型调用。
+当前启动必须提供有效的 TOML 配置。`platform.exe` 与 `ai_service.exe` 默认读同目录的 `build/settings.conf`：
+`[model]` / `[logging]` 给服务，`[platform]` 存桌宠选择；日志目录为 `%LOCALAPPDATA%\DesktopPet\logs`，数据目录为同级 `data`。
+首次启动时若 `settings.conf` 不存在，platform 会把旧的 `%LOCALAPPDATA%\DesktopPet\config.toml` 与 `platform.json` 迁移进来（旧文件保留）。
+单独运行 `python -m ai_service` 时仍默认读 `%LOCALAPPDATA%\DesktopPet\config.toml`；platform 启动服务会显式传 `--config <platform.exe 目录>\settings.conf`。
+填写方式见 `config.example.toml`，示例中的地址和密钥只是占位值，不能用于真实模型调用。
 
 可用 `--data-dir <绝对路径>` 覆盖用户数据根目录（同时改变默认配置位置）；
 `--config <绝对路径>` 只覆盖配置文件位置。现有 `--port` 仍必填。
@@ -327,9 +328,10 @@ Release 产物为 `build/pet.exe` 与统一入口 `build/platform.exe`；Debug �
 
 - 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
 - 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商 DeepSeek / 自定义、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
-- 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前角色目录，`pets` 为添加过的目录，只登记路径、不复制）。
+- 落盘：设置统一写 `<platform.exe 目录>\settings.conf`（TOML：`[model]` / `[logging]` 给 Python 服务，`[platform]` 存 `pet` 与 `pets`，只登记路径、不复制）；`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里。platform 启动服务时用 `--config` 指向它。
 - 服务启动按顺序探测：`<platform.exe 目录>\ai_service.exe`（Release 构建产物，与 pet 同目录同方式拉起）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
 - `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
+- 两个气泡：输出气泡只显示**最后一次** AI 回复（新一轮开始时清空重写），历史大气泡显示 `我：…` / `<桌宠名>：…`；双击某个气泡只隐藏该气泡，右键桌宠菜单可分别 `输出气泡：显示/隐藏`、`历史气泡：显示/隐藏`，`查看历史对话` 打开并刷新历史。历史只保留本次运行。
 
 ### 角色配置 card.conf（INI，2026-12-06）
 

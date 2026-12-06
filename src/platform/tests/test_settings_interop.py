@@ -28,7 +28,7 @@ api_key = "fake"
 ]
 for fixture in fixtures:
     with tempfile.TemporaryDirectory(prefix="lingban-interop-") as folder:
-        config = Path(folder) / "config.toml"
+        config = Path(folder) / "settings.conf"
         config.write_text(fixture, encoding="utf-8")
         expected = tomllib.loads(fixture)
         expected["model"]["model"] = "changed"

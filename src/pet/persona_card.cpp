@@ -59,6 +59,32 @@ std::string hex16(std::uint64_t value)
     return out;
 }
 
+// 桌宠显示名: 取首个 "# xxx 角色卡" 标题里的 xxx; 没有标题或非 UTF-8 时用内置名
+std::wstring displayName(const std::string& prompt)
+{
+    const auto begin = prompt.find_first_not_of(" \t");
+    if (begin == std::string::npos || prompt.compare(begin, 2, "# ") != 0)
+        return L"灵伴";
+    const auto lineEnd = prompt.find_first_of("\r\n", begin);
+    std::string title =
+        prompt.substr(begin + 2, lineEnd == std::string::npos ? std::string::npos : lineEnd - (begin + 2));
+    const std::string suffix = "角色卡";
+    if (title.size() >= suffix.size() &&
+        title.compare(title.size() - suffix.size(), suffix.size(), suffix) == 0)
+        title.erase(title.size() - suffix.size());
+    const auto first = title.find_first_not_of(" \t");
+    const auto last = title.find_last_not_of(" \t");
+    if (first == std::string::npos)
+        return L"灵伴";
+    title = title.substr(first, last - first + 1);
+    const int size = MultiByteToWideChar(CP_UTF8, 0, title.data(), (int)title.size(), nullptr, 0);
+    if (size <= 0)
+        return L"灵伴";
+    std::wstring out((std::size_t)size, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, title.data(), (int)title.size(), out.data(), size);
+    return out;
+}
+
 std::string cardId(const std::filesystem::path& dir)
 {
     std::error_code ec;
@@ -153,6 +179,7 @@ PersonaCard defaultPersonaCard()
     card.id          = kDefaultPersonaId;
     card.version     = kDefaultPersonaVersion;
     card.prompt      = kDefaultPersonaPrompt;
+    card.name        = L"灵伴";
 
     std::string body;
     if (card.prompt.empty() || card.prompt.find('\0') != std::string::npos ||
@@ -214,6 +241,7 @@ PersonaCard loadPersonaCard(const std::filesystem::path& characterDir)
         return card;
     }
     card.state = PersonaCard::State::kReady;
+    card.name  = displayName(card.prompt);
     return card;
 }
 

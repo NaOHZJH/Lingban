@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-// 提供商预设: 界面下拉项与 config.toml 的 base_url 双向对应, 最后一项是自定义
+// 提供商预设: 界面下拉项与 settings.conf 的 base_url 双向对应, 最后一项是自定义
 struct Provider
 {
     const wchar_t *name; // 下拉框显示名
@@ -14,8 +14,8 @@ struct Provider
 
 const std::vector<Provider> &providers();
 
-// AI 设置存 %LOCALAPPDATA%\DesktopPet\config.toml (Python 服务读同一份),
-// 桌宠选择存同目录 platform.json
+// 设置统一存 platform.exe 同目录的 settings.conf:
+// [model]/[logging] 由 Python 服务通过 --config 读取, [platform] 段存桌宠选择
 struct Settings
 {
     std::string baseUrl;
@@ -26,8 +26,7 @@ struct Settings
     std::filesystem::path pet;               // 当前素材目录(绝对路径)
     std::vector<std::filesystem::path> pets; // 用户添加过的目录
 
-    std::string configSnapshot;
-    std::string stateSnapshot;
+    std::string snapshot; // 整份 settings.conf 的原始内容, 用于检测外部改动
     std::wstring loadError;
 
     int providerIndex() const; // 匹配不上返回"自定义"项
@@ -38,9 +37,8 @@ bool migrateLegacyDeepSeek(Settings &settings);
 
 struct SettingsPaths
 {
-    std::filesystem::path root;
-    std::filesystem::path config;
-    std::filesystem::path state;
+    std::filesystem::path root;     // platform.exe 所在目录(构建根目录)
+    std::filesystem::path settings; // <root>/settings.conf
 };
 
 SettingsPaths resolvePaths();

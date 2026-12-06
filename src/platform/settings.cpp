@@ -51,27 +51,22 @@ struct SettingsLock
     ~SettingsLock() { CloseHandle(handle); }
 };
 
-// Journal remains until both replacements finish. An interrupted save is rolled back on next load.
+// 单文件保存: 中断时用 settings.rollback 恢复; 首次保存没有旧文件就删掉半成品
 void recover(const SettingsPaths& paths)
 {
     const auto journal = paths.root / L"settings.pending";
     if (!std::filesystem::exists(journal)) return;
-    auto metadata = nlohmann::json::parse(bytes(journal));
-    for (const auto& [target, name] : std::vector<std::pair<std::filesystem::path, std::string>>{
-             {paths.config, "config"}, {paths.state, "state"}}) {
-        if (metadata.at(name).get<bool>()) {
-            auto backup = paths.root / (name + ".rollback");
-            auto staged = paths.root / (name + ".recover");
-            writeFile(staged, bytes(backup));
-            replaceFile(staged, target);
-        } else {
-            std::filesystem::remove(target);
-        }
-    }
-    std::filesystem::remove(journal);
+    const auto backup = paths.root / L"settings.rollback";
+    const auto staged = paths.root / L"settings.staged";
     std::error_code ec;
-    for (const auto* name : {L"config.rollback", L"state.rollback", L"config.staged", L"state.staged"})
-        std::filesystem::remove(paths.root / name, ec);
+    if (std::filesystem::exists(backup)) {
+        writeFile(staged, bytes(backup));
+        replaceFile(staged, paths.settings);
+    } else {
+        std::filesystem::remove(paths.settings, ec);
+    }
+    std::filesystem::remove(journal, ec);
+    std::filesystem::remove(backup, ec);
 }
 
 toml::table parseConfig(const std::string& text)
@@ -79,10 +74,11 @@ toml::table parseConfig(const std::string& text)
     return text.empty() ? toml::table{} : toml::parse(text);
 }
 
-void readConfig(const std::filesystem::path& file, Settings& settings)
+// 一次读完整份 settings.conf: [model]/[logging] 给服务, [platform] 给界面
+void readSettings(const std::filesystem::path& file, Settings& settings)
 {
-    settings.configSnapshot = bytes(file);
-    auto table = parseConfig(settings.configSnapshot);
+    settings.snapshot = bytes(file);
+    auto table = parseConfig(settings.snapshot);
     const auto get = [&](const char* section, const char* key, std::string fallback = {}) {
         auto node = table[section][key];
         if (!node) return fallback;
@@ -95,26 +91,12 @@ void readConfig(const std::filesystem::path& file, Settings& settings)
     settings.apiKey = get("model", "api_key");
     settings.apiKeyEnv = get("model", "api_key_env");
     settings.logLevel = get("logging", "level", "INFO");
-}
-
-void readState(const std::filesystem::path &file, Settings &settings)
-{
-    std::ifstream input(file, std::ios::binary);
-    if (input.is_open() == false)
-        return;
-    try
-    {
-        const nlohmann::json state = nlohmann::json::parse(input);
-        if (state.contains("pet") && state["pet"].is_string())
-            settings.pet = toWide(state["pet"].get<std::string>());
-        if (state.contains("pets") && state["pets"].is_array())
-            for (const auto &item : state["pets"])
-                if (item.is_string())
-                    settings.pets.push_back(toWide(item.get<std::string>()));
-    }
-    catch (const nlohmann::json::exception &)
-    {
-    } // 文件坏了当没有, 下次保存覆盖
+    if (const auto pet = table["platform"]["pet"].value<std::string>())
+        settings.pet = toWide(*pet);
+    if (const auto* pets = table["platform"]["pets"].as_array())
+        for (const auto& item : *pets)
+            if (const auto value = item.value<std::string>())
+                settings.pets.push_back(toWide(*value));
 }
 
 // 官方地址是 https://api.deepseek.com；旧配置可能带 /v1 或尾斜杠，仍识别为 DeepSeek
@@ -171,16 +153,68 @@ bool migrateLegacyDeepSeek(Settings &settings)
     return changed;
 }
 
+// 旧版把 AI 配置与桌宠选择放在 %LOCALAPPDATA%\DesktopPet; 首次启动搬到构建目录
+void migrateLegacy(const SettingsPaths& paths)
+{
+    std::error_code ec;
+    if (std::filesystem::exists(paths.settings, ec))
+        return;
+    // 只对真实构建目录迁移, 测试用的临时目录不读用户数据
+    wchar_t exePath[MAX_PATH] = L"";
+    const DWORD exeLength = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    const auto exeDir = std::filesystem::path(std::wstring(exePath, exeLength)).parent_path();
+    if (exeDir.empty() || paths.root.lexically_normal() != exeDir.lexically_normal())
+        return;
+    PWSTR local = nullptr;
+    std::filesystem::path legacyRoot;
+    if (SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local) == S_OK && local != nullptr)
+        legacyRoot = std::filesystem::path(local) / L"DesktopPet";
+    CoTaskMemFree(local);
+    if (legacyRoot.empty())
+        return;
+    const auto legacyConfig = legacyRoot / L"config.toml";
+    const auto legacyState = legacyRoot / L"platform.json";
+    if (!std::filesystem::exists(legacyConfig, ec) && !std::filesystem::exists(legacyState, ec))
+        return;
+
+    toml::table table;
+    try {
+        table = parseConfig(bytes(legacyConfig));
+    } catch (...) {
+        table = toml::table{};
+    }
+    if (!table.contains("model")) table.insert("model", toml::table{});
+    if (!table.contains("logging")) table.insert("logging", toml::table{});
+
+    toml::table platform;
+    try {
+        const auto state = nlohmann::json::parse(bytes(legacyState), nullptr, false);
+        if (state.is_object()) {
+            if (state.contains("pet") && state["pet"].is_string())
+                platform.insert_or_assign("pet", state["pet"].get<std::string>());
+            toml::array pets;
+            if (state.contains("pets") && state["pets"].is_array())
+                for (const auto& item : state["pets"])
+                    if (item.is_string()) pets.push_back(item.get<std::string>());
+            if (!pets.empty()) platform.insert_or_assign("pets", std::move(pets));
+        }
+    } catch (...) {
+    }
+    if (!platform.empty()) table.insert_or_assign("platform", std::move(platform));
+    std::ostringstream formatted;
+    formatted << table;
+    writeFile(paths.root / L"settings.staged", formatted.str());
+    replaceFile(paths.root / L"settings.staged", paths.settings);
+}
+
 SettingsPaths resolvePaths()
 {
-    PWSTR local = nullptr;
-    std::filesystem::path root;
-    if (SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local) == S_OK && local != nullptr)
-        root = std::filesystem::path(local) / L"DesktopPet";
-    CoTaskMemFree(local);
-    if (root.empty()) // 系统接口失败时退回临时目录, 至少让界面能用
-        root = std::filesystem::temp_directory_path() / L"DesktopPet";
-    return {root, root / L"config.toml", root / L"platform.json"};
+    wchar_t buffer[MAX_PATH] = L"";
+    const DWORD length = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+    std::filesystem::path root = std::filesystem::path(std::wstring(buffer, length)).parent_path();
+    if (root.empty()) // 极端情况下退回当前目录, 至少让界面能用
+        root = std::filesystem::current_path();
+    return {root, root / L"settings.conf"};
 }
 
 Settings load(const SettingsPaths &paths)
@@ -189,9 +223,8 @@ Settings load(const SettingsPaths &paths)
     try {
         SettingsLock lock(paths);
         recover(paths);
-        readConfig(paths.config, settings);
-        settings.stateSnapshot = bytes(paths.state);
-        readState(paths.state, settings);
+        migrateLegacy(paths);
+        readSettings(paths.settings, settings);
     } catch (...) {
         settings.loadError = L"无法读取或恢复设置，请检查配置语法、权限及备份文件；原文件不会被覆盖。";
     }
@@ -202,7 +235,7 @@ bool serviceSettingsChanged(const Settings& before, const Settings& after)
 {
     return before.baseUrl != after.baseUrl || before.model != after.model ||
         before.apiKey != after.apiKey || before.apiKeyEnv != after.apiKeyEnv ||
-        before.logLevel != after.logLevel || parseConfig(before.configSnapshot) != parseConfig(after.configSnapshot);
+        before.logLevel != after.logLevel || parseConfig(before.snapshot) != parseConfig(after.snapshot);
 }
 
 bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& error)
@@ -212,9 +245,9 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
     try {
         SettingsLock lock(paths);
         recover(paths);
-        if (bytes(paths.config) != settings.configSnapshot || bytes(paths.state) != settings.stateSnapshot)
+        if (bytes(paths.settings) != settings.snapshot)
             throw std::runtime_error("Settings changed externally");
-        auto table = parseConfig(settings.configSnapshot);
+        auto table = parseConfig(settings.snapshot);
         if (!table.contains("model")) table.insert("model", toml::table{});
         if (!table.contains("logging") && settings.logLevel != "INFO") table.insert("logging", toml::table{});
         auto* model = table["model"].as_table();
@@ -227,42 +260,36 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
         if (!settings.apiKey.empty()) model->insert_or_assign("api_key", settings.apiKey);
         else if (!settings.apiKeyEnv.empty()) model->insert_or_assign("api_key_env", settings.apiKeyEnv);
         if (logging) logging->insert_or_assign("level", settings.logLevel);
+
+        toml::table platform;
+        const auto petPath = toUtf8(settings.pet.wstring());
+        if (!petPath.empty()) platform.insert_or_assign("pet", petPath);
+        toml::array pets;
+        for (const auto& pet : settings.pets) pets.push_back(toUtf8(pet.wstring()));
+        if (!pets.empty()) platform.insert_or_assign("pets", std::move(pets));
+        if (platform.empty()) table.erase("platform");
+        else table.insert_or_assign("platform", std::move(platform));
+
         std::ostringstream formatted;
         formatted << table;
-        const auto config = table == parseConfig(settings.configSnapshot)
-            ? settings.configSnapshot : formatted.str();
-        parseConfig(config); // Validate staged TOML before touching either destination.
-        nlohmann::json state = settings.stateSnapshot.empty() ? nlohmann::json::object() :
-            nlohmann::json::parse(settings.stateSnapshot, nullptr, false);
-        if (!state.is_object()) state = nlohmann::json::object();
-        state["pet"] = toUtf8(settings.pet.wstring());
-        state["pets"] = nlohmann::json::array();
-        for (const auto& pet : settings.pets) state["pets"].push_back(toUtf8(pet.wstring()));
-        const auto stateText = state.dump(2) + "\n";
-        const auto configStage = paths.root / L"config.staged";
-        const auto stateStage = paths.root / L"state.staged";
-        writeFile(configStage, config);
-        writeFile(stateStage, stateText);
-        const bool configExists = std::filesystem::exists(paths.config);
-        const bool stateExists = std::filesystem::exists(paths.state);
-        if (configExists) writeFile(paths.root / L"config.rollback", bytes(paths.config));
-        if (stateExists) writeFile(paths.root / L"state.rollback", bytes(paths.state));
+        const auto text = table == parseConfig(settings.snapshot) ? settings.snapshot : formatted.str();
+        parseConfig(text); // 落盘前再校验一遍
+        writeFile(paths.root / L"settings.staged", text);
+        const bool existed = std::filesystem::exists(paths.settings);
+        if (existed) writeFile(paths.root / L"settings.rollback", bytes(paths.settings));
         const auto journal = paths.root / L"settings.pending";
-        writeFile(paths.root / L"settings.pending.tmp",
-                  nlohmann::json{{"config", configExists}, {"state", stateExists}}.dump());
+        writeFile(paths.root / L"settings.pending.tmp", "{}");
         replaceFile(paths.root / L"settings.pending.tmp", journal);
         try {
-            replaceFile(configStage, paths.config);
-            replaceFile(stateStage, paths.state);
+            replaceFile(paths.root / L"settings.staged", paths.settings);
             std::filesystem::remove(journal);
         } catch (...) {
             recover(paths);
             throw;
         }
-        // Backups contain credentials: discard after a successful transaction.
+        // 备份里有密钥, 成功后丢掉
         std::error_code ec;
-        std::filesystem::remove(paths.root / L"config.rollback", ec);
-        std::filesystem::remove(paths.root / L"state.rollback", ec);
+        std::filesystem::remove(paths.root / L"settings.rollback", ec);
         return true;
     } catch (...) {
         error = L"保存失败：文件被占用、权限不足、配置无效或已被其他程序修改。请重新打开设置；若存在 settings.pending，保留备份以便下次启动恢复。";

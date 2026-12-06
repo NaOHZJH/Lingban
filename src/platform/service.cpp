@@ -149,20 +149,22 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
 
     servicePort = freePort();
     const std::wstring port = L" --port " + std::to_wstring(servicePort);
+    // settings.conf 与 platform.exe 同目录, 服务与设置界面读同一份
+    const std::wstring config = L" --config " + quotePath(dir / L"settings.conf");
     // Release 构建把 ai_service.exe 与 pet.exe/platform.exe 放同一目录, 与 pet 一样直接拉起
     const std::filesystem::path packaged = dir / L"ai_service.exe";
     if (std::filesystem::exists(packaged))
-        return spawn(quotePath(packaged) + port, dir, packaged.string());
+        return spawn(quotePath(packaged) + port + config, dir, packaged.string());
 
     std::error_code ec;
     const std::filesystem::path root = std::filesystem::weakly_canonical(dir / L"..", ec);
     const std::filesystem::path pythonw = root / L".venv" / L"Scripts" / L"pythonw.exe";
     if (std::filesystem::exists(pythonw))
-        return spawn(quotePath(pythonw) + L" -m ai_service" + port, root, pythonw.string());
+        return spawn(quotePath(pythonw) + L" -m ai_service" + port + config, root, pythonw.string());
 
     // py 启动器场景: 仓库是 src 布局且可能没装进解释器, 让 python 从仓库 src 里 import
     SetEnvironmentVariableW(L"PYTHONPATH", (root / L"src").wstring().c_str());
-    if (spawn(L"py -3.13 -m ai_service" + port, root, "py -3.13 -m ai_service"))
+    if (spawn(L"py -3.13 -m ai_service" + port + config, root, "py -3.13 -m ai_service"))
         return true;
 
     logger.error("Platform",
