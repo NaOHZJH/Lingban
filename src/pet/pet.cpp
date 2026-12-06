@@ -37,6 +37,9 @@ namespace
 
     const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久就算拖动; 松开时的单击判定另看位移和时长
 
+    // 这么久没有任何交互且输入框为空: 自动收起输入框与气泡, 立刻恢复游走
+    constexpr auto IDLE_CLOSE_DELAY = std::chrono::seconds(30);
+
     // 一个走路循环迈出去的距离, 用窗口宽度的比例表示（与 DPI / 屏幕缩放无关）。
     // 这个值把「位移」和「腿的摆动」绑定在一起：动画按走过的距离推进而不是按时间，
     // 所以速度多慢、加减速多明显，脚底都不会打滑。
@@ -63,6 +66,13 @@ namespace
         }
 
         void stop() { walking = false; }
+
+        // 空闲超时后要求立刻开始走: 清掉待机计时, 下一帧 pick() 选目标
+        void startNow(std::chrono::steady_clock::time_point now)
+        {
+            walking = false;
+            nextMoveAt = now;
+        }
 
         void pick(GLFWwindow *window, int width, int height)
         {
@@ -233,6 +243,7 @@ int main()
             pressStart = now;
             pressX = screenX, pressY = screenY;
             clickUntil = {}; // 新的一次按下, 上一次 click 收尾
+            lastInteraction = now;
         }
         else if (down == false && downBefore)
         {
@@ -258,7 +269,10 @@ int main()
         // 右键: 松开时弹菜单; 按下就弹的话, 同一次右键的松开会被菜单当作选择而立刻关掉
         const bool rightDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
         if (rightDown == false && rightDownBefore && dialog.getStatus())
+        {
             dialog.showContextMenu();
+            lastInteraction = now; // 菜单操作算一次交互, 重置空闲计时
+        }
         rightDownBefore = rightDown;
 
         // 按住够 DRAG_HOLD 才开始拖动: 起拖时以当前光标为基准, 不补这段时间里挪过的位移
@@ -290,7 +304,10 @@ int main()
         const bool clicking = now < clickUntil; // 单击后把 click 完整播一轮
         const bool hovered = dialog.hovered();
         if (dragging == false && hovered) // 鼠标停在桌宠或气泡上: 原地待机
+        {
             wander.rest(now);
+            lastInteraction = now;
+        }
 
         dialog.follow(); // 气泡和输入框跟着桌宠走
         chat.pump([&dialog, &pendingEmotion, &logger](const Chat::Event &event) {
@@ -355,6 +372,20 @@ int main()
         if (dragging || clicking)
             emotionUntil = {}; // 直接交互优先, 打断情绪动作
         const bool emotionActive = now < emotionUntil && emotionAnimation.empty() == false;
+
+        // 长时间没有交互、输入框为空且不在打字: 收起输入框与气泡, 立即恢复游走
+        if (dialog.inputFocused())
+            lastInteraction = now;
+        const bool idleTimeout = now - lastInteraction >= IDLE_CLOSE_DELAY;
+        if (idleTimeout && dialog.hasInput() == false && dialog.inputFocused() == false &&
+            chatState == Chat::State::kIdle && emotionActive == false && dialog.anyVisible())
+        {
+            dialog.closeAll();
+            logger.info("Pet", "Idle: bubbles closed, resuming wander");
+            wander.startNow(now);
+            lastInteraction = now; // 收起后重新计时, 避免每帧重复触发
+        }
+
         bool walking = false;
         std::string animation;
         if (behavior.active())

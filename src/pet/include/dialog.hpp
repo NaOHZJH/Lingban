@@ -20,6 +20,11 @@ public:
     void follow();         // 桌宠移动后把气泡和输入框跟过去
     bool hovered();        // 光标是否停在桌宠、气泡或输入框上
     bool visible() const;  // 输入窗是否可见（对话是否打开）
+    bool hasInput() const;      // 输入框里是否有文字
+    bool inputFocused() const;  // 输入框是否在前台（正在打字）
+    bool anyVisible() const;    // 输入框或任一气泡是否可见
+    void hideBubbles();         // 一键隐藏输出和历史气泡（菜单）
+    void closeAll();            // 自动收起: 输入框 + 两个气泡
     void showContextMenu();                      // 右键菜单: 历史对话 / 逐个气泡开关
     void showHistory();                          // 显示历史大气泡并刷新内容
     void replyChunk(const std::wstring &text);   // 流式回复片段, 不加换行

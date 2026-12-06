@@ -653,6 +653,8 @@ void Dialog::showContextMenu()
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 2, outputVisible ? L"输出气泡：隐藏" : L"输出气泡：显示");
     AppendMenuW(menu, MF_STRING, 3, historyVisible ? L"历史气泡：隐藏" : L"历史气泡：显示");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 4, L"隐藏全部气泡");
 
     POINT cursor{};
     GetCursorPos(&cursor);
@@ -684,4 +686,37 @@ void Dialog::showContextMenu()
         else
             showHistory();
     }
+    else if (command == 4)
+        hideBubbles();
+}
+
+bool Dialog::hasInput() const
+{
+    return inputEdit != nullptr && GetWindowTextLengthW(inputEdit) > 0;
+}
+
+bool Dialog::inputFocused() const
+{
+    return inputWindow != nullptr && IsWindowVisible(inputWindow) != FALSE && GetForegroundWindow() == inputWindow;
+}
+
+bool Dialog::anyVisible() const
+{
+    return inputWindow != nullptr && (IsWindowVisible(inputWindow) != FALSE ||
+                                      IsWindowVisible(bubbleWindow) != FALSE ||
+                                      IsWindowVisible(historyWindow) != FALSE);
+}
+
+void Dialog::hideBubbles()
+{
+    outputHidden = true;
+    ShowWindow(bubbleWindow, SW_HIDE);
+    ShowWindow(historyWindow, SW_HIDE);
+}
+
+void Dialog::closeAll()
+{
+    ShowWindow(inputWindow, SW_HIDE);
+    ShowWindow(bubbleWindow, SW_HIDE);
+    ShowWindow(historyWindow, SW_HIDE);
 }

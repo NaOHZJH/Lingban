@@ -223,5 +223,5 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 - 设置持久化为单一 `settings.conf`，放在 `platform.exe` 同目录（构建根目录），不再写 `%LOCALAPPDATA%\DesktopPet\config.toml` / `platform.json`；`[model]` / `[logging]` 供服务读取，`[platform]` 存 `pet` 与 `pets`。
 - platform 拉起服务时追加 `--config "<platform.exe 目录>\settings.conf"`（单文件产物、venv、py 三条路径一致）；ai_service 允许并忽略 `[platform]` 顶层段，其余未知字段仍报错。
 - 首次启动 `settings.conf` 不存在时，从旧 `config.toml` 与 `platform.json` 迁移，旧文件保留不删。
-- 桌宠输出与历史拆成两个气泡：输出气泡只保留最后一次回复；历史大气泡显示 `我：` / `<桌宠名>：`。双击某个气泡只隐藏该气泡，右键桌宠菜单可分别显示/隐藏两个气泡；历史仅本次运行内保存。
+- 桌宠输出与历史拆成两个气泡：输出气泡只保留最后一次回复；历史大气泡显示 `我：` / `<桌宠名>：`。双击某个气泡只隐藏该气泡，右键桌宠菜单可分别显示/隐藏两个气泡，另有 `隐藏全部气泡`；30 秒无交互且输入框为空时自动收起并恢复游走。历史仅本次运行内保存。
 - DeepSeek 默认地址改为官方 `https://api.deepseek.com`；旧 `/v1` 与尾斜杠仍识别为 DeepSeek。platform 启动时把旧 `deepseek-chat` / `deepseek-v4-flash` 迁移为 `deepseek-flash`，`deepseek-reasoner` 迁移为 `deepseek-v4-pro`，并原子写回 `config.toml`；失败只记 Warning。
