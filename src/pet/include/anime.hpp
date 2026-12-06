@@ -24,6 +24,8 @@ private:
 public:
     Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directory);
     void play(const std::string &action); // 切换动作, 同一动作不重播
+    bool hasAction(const std::string &action) const; // 动作存在且至少一帧
+    double actionDurationMs(const std::string &action) const; // 播放一遍的时长, 0 表示无此动作
     unsigned int update();                // 按时间取当前帧贴图, 没有动作时返回 0
     unsigned int nextTexture() const { return sample.b; }
     float mixFactor() const { return sample.mix; }

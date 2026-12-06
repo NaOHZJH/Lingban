@@ -101,6 +101,22 @@ void Anime::play(const std::string &action)
     clipStart = std::chrono::steady_clock::now();
 }
 
+bool Anime::hasAction(const std::string &action) const
+{
+    const auto it = clips.find(action);
+    return it != clips.end() && it->second.empty() == false;
+}
+
+double Anime::actionDurationMs(const std::string &action) const
+{
+    const auto it = clips.find(action);
+    if (it == clips.end() || it->second.empty())
+        return 0.0;
+    const auto duration = durations.find(action);
+    const double frame = duration == durations.end() ? 100.0 : duration->second;
+    return std::clamp(frame * static_cast<double>(it->second.size()), 500.0, 5000.0);
+}
+
 unsigned int Anime::update()
 {
     if (current == nullptr)

@@ -324,7 +324,9 @@ namespace
     }
 } // namespace
 
-Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const std::wstring &)> sender)
+Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const std::wstring &)> sender,
+               std::wstring speaker, std::wstring title)
+    : speakerName(std::move(speaker)), windowTitle(std::move(title))
 {
     sendHandler = std::move(sender);
     petWindow = glfwGetWin32Window(window);
@@ -381,11 +383,12 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::function<SendResult(const s
 
     // 任务栏/Alt+Tab 只收无主顶层窗口: 与桌宠窗口一样标成 tool window (见 graphic.cpp)
     const DWORD dialogStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
-    inputWindow = CreateWindowExW(dialogStyle, INPUT_CLASS, L"灵伴", WS_POPUP, 0, 0, inputWidth, inputHeight, nullptr,
-                                  nullptr, instance, nullptr);
+    inputWindow = CreateWindowExW(dialogStyle, INPUT_CLASS, windowTitle.c_str(), WS_POPUP, 0, 0, inputWidth,
+                                  inputHeight, nullptr, nullptr, instance, nullptr);
     // layered 必须在创建时就带上(本机实测显示后再加样式不生效)
-    bubbleWindow = CreateWindowExW(dialogStyle | (acrylic ? 0 : WS_EX_LAYERED), BUBBLE_CLASS, L"灵伴",
-                                   WS_POPUP, 0, 0, bubbleWindowWidth, inputHeight, nullptr, nullptr, instance, nullptr);
+    bubbleWindow = CreateWindowExW(dialogStyle | (acrylic ? 0 : WS_EX_LAYERED), BUBBLE_CLASS,
+                                   windowTitle.c_str(), WS_POPUP, 0, 0, bubbleWindowWidth, inputHeight, nullptr,
+                                   nullptr, instance, nullptr);
     if (inputWindow == nullptr || bubbleWindow == nullptr)
     {
         logger.error("Dialog", "CreateWindowEx failed: " + std::to_string(GetLastError()));
@@ -499,7 +502,7 @@ void Dialog::replyChunk(const std::wstring &text)
     if (bubbleEdit == nullptr || text.empty())
         return;
     showBubble();
-    insertText(replyOpen ? text : L"桌宠：" + text); // 首片段补说话人前缀
+    insertText(replyOpen ? text : speakerName + L"：" + text); // 首片段补说话人前缀
     replyOpen = true;
 }
 

@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include "card.hpp"
 #include "include/anime.hpp"
 #include "include/chat.hpp"
 #include "include/dialog.hpp"
@@ -109,19 +110,48 @@ int main()
     // 用宽字符命令行: argv 经 ANSI 转换会弄坏中文桌宠目录
     int args = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &args);
-    std::filesystem::path directory = args > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(L"default");
+    std::filesystem::path directory = L"default";
     std::string session;
-    if (args > 2) {
-        const std::wstring value = argv[2];
-        session.assign(value.begin(), value.end());
+    std::filesystem::path cardPath;
+    int positional = 0;
+    for (int i = 1; i < args; ++i)
+    {
+        const std::wstring value = argv[i];
+        if (value == L"--card" && i + 1 < args)
+        {
+            cardPath = std::filesystem::path(argv[++i]);
+            continue;
+        }
+        if (positional == 0)
+            directory = value;
+        else if (positional == 1)
+            session.assign(value.begin(), value.end());
+        ++positional;
     }
     LocalFree(argv);
+
+    Log logger;
+    CharacterCard card;
+    bool hasCard = false;
+    if (cardPath.empty() == false)
+    {
+        std::string cardError;
+        if (loadCharacterCard(cardPath, card, cardError))
+        {
+            hasCard = true;
+            directory = card.appearance;
+        }
+        else
+        {
+            logger.error("Pet", "Character card invalid; using positional assets: " + cardError);
+        }
+    }
     std::error_code error;
     if (std::filesystem::is_directory(directory, error) == false)
         directory = std::filesystem::path(L"assets") / directory; // 直接运行 pet.exe 时仍按 build/assets/<名字> 找
 
-    Log logger;
-    Graphic graphic("Lingban Pet", logger);
+    const std::wstring characterName = hasCard ? toWide(card.nameUtf8) : std::wstring();
+    Graphic graphic(hasCard ? card.nameUtf8.c_str() : "Lingban Pet", logger);
     if (graphic.getStatus() == false)
     {
         return -1;
@@ -135,7 +165,10 @@ int main()
     GLFWwindow *window = graphic.getWindow();
     const int side = graphic.getSize();
     Chat chat(logger, session); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
-    Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
+    const std::wstring speakerName = hasCard ? characterName : std::wstring(L"桌宠");
+    const std::wstring windowTitle = hasCard ? characterName : std::wstring(L"灵伴");
+    Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); },
+                  speakerName, windowTitle);
     if (dialog.getStatus() == false)
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
@@ -153,6 +186,10 @@ int main()
     double pressX = 0, pressY = 0;
     auto pressStart = std::chrono::steady_clock::time_point{};
     auto lastClick = std::chrono::steady_clock::time_point{};
+    std::string pendingEmotion;
+    std::string activeEmotionAction;
+    bool emotionActive = false;
+    auto emotionUntil = std::chrono::steady_clock::time_point{};
     while (graphic.shouldClose() == false)
     {
         auto now = std::chrono::steady_clock::now();
@@ -224,30 +261,68 @@ int main()
         if (dragging == false && dialog.hovered()) // 鼠标停在桌宠或气泡上: 原地待机
             wander.rest(now);
 
-        bool walking = dragging == false && wander.update(window, side);
+        if (emotionActive && now >= emotionUntil)
+        {
+            emotionActive = false;
+            activeEmotionAction.clear();
+            wander.rest(now);
+        }
+
+        bool walking = dragging == false && emotionActive == false && wander.update(window, side);
         dialog.follow(); // 气泡和输入框跟着桌宠走
-        chat.pump([&dialog](const Chat::Event &event) {
+        chat.pump([&](const Chat::Event &event) {
             switch (event.type)
             {
             case Chat::Event::Type::kTextDelta:
+                emotionActive = false; // 新回复开始, 收起上一轮情绪
+                activeEmotionAction.clear();
+                pendingEmotion.clear();
                 dialog.replyChunk(event.text);
                 break;
-            case Chat::Event::Type::kDone:
-                dialog.replyEnd();
+            case Chat::Event::Type::kEmotion:
+                pendingEmotion = event.emotion;
                 break;
+            case Chat::Event::Type::kDone:
+            {
+                dialog.replyEnd();
+                if (hasCard)
+                {
+                    const std::string action =
+                        emotionActionFor(card, pendingEmotion.empty() ? "neutral" : pendingEmotion);
+                    if (action != "idle" && anime.hasAction(action))
+                    {
+                        activeEmotionAction = action;
+                        emotionActive = true;
+                        emotionUntil = now + std::chrono::milliseconds(
+                                                 static_cast<long>(anime.actionDurationMs(action)));
+                        wander.rest(now);
+                    }
+                }
+                pendingEmotion.clear();
+                break;
+            }
             case Chat::Event::Type::kError:
+                emotionActive = false;
+                activeEmotionAction.clear();
+                pendingEmotion.clear();
                 dialog.replyEnd(); // 回复写到一半出错时先把这行收尾
                 dialog.appendNotice(L"桌宠：（" + event.text + L"）");
                 break;
             case Chat::Event::Type::kDisconnected:
+                emotionActive = false;
+                activeEmotionAction.clear();
+                pendingEmotion.clear();
                 dialog.replyEnd();
                 dialog.appendNotice(L"桌宠：（与后端的连接断开，正在重新寻找）");
                 break;
             }
         });
 
-        anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
-        const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图
+        std::string action = dragging ? "drag" : walking ? "walk" : "idle";
+        if (emotionActive && dragging == false)
+            action = activeEmotionAction; // 拖动 > 情绪 > 溜达 > 待机
+        anime.play(action);
+        const bool flip = action == "walk" && wander.faceLeft; // 只有走路才转向; 拖动/情绪/待机按素材原图
         const unsigned int frame = anime.update();
         if (frame != shownFrame || flip != shownFlip || anime.nextTexture() != shownNext || anime.mixFactor() != shownMix) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
         {

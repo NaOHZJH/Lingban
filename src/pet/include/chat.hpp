@@ -31,12 +31,14 @@ class Chat
         enum class Type
         {
             kTextDelta,
+            kEmotion,
             kDone,
             kError,
             kDisconnected,
         };
         Type type = Type::kError;
         std::wstring text;
+        std::string emotion; // kEmotion 时为协议情绪值（UTF-8）
     };
     using Handler = std::function<void(const Event &)>;
 

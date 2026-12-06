@@ -26,10 +26,11 @@ namespace
     void print(const Chat::Event &event)
     {
         const char *name = event.type == Chat::Event::Type::kTextDelta  ? "delta"
+                           : event.type == Chat::Event::Type::kEmotion  ? "emotion"
                            : event.type == Chat::Event::Type::kDone     ? "done"
                            : event.type == Chat::Event::Type::kError    ? "error"
                                                                         : "disconnected";
-        const std::string text = utf8(event.text);
+        const std::string text = event.type == Chat::Event::Type::kEmotion ? event.emotion : utf8(event.text);
         std::printf("%s: %s\n", name, text.c_str());
         std::fflush(stdout);
     }

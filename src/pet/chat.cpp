@@ -162,12 +162,16 @@ void Chat::pump(const Handler &handler)
             flush();
             handler(Event{Event::Type::kError, utf16FromUtf8(event.error_message)});
             break;
+        case desktop_pet::client::ControllerEvent::Type::kEmotion:
+            flush();
+            handler(Event{Event::Type::kEmotion, {},
+                          std::string(desktop_pet::client::to_string(event.emotion))});
+            break;
         case desktop_pet::client::ControllerEvent::Type::kDisconnected:
             lost = true;
             break;
         case desktop_pet::client::ControllerEvent::Type::kConnected:
-        case desktop_pet::client::ControllerEvent::Type::kEmotion:
-            break; // 情绪留给动画, 气泡不展示
+            break;
         }
     }
     flush();

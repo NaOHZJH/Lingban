@@ -42,8 +42,8 @@ if(MSVC)
 endif()
 target_link_libraries(
   desktop_pet_pet_core
-  PUBLIC glfw desktop_pet_glad desktop_pet::client_network desktop_pet_log
-         Threads::Threads
+  PUBLIC glfw desktop_pet_glad desktop_pet::client_network desktop_pet_character
+         desktop_pet_log Threads::Threads
          opengl32 gdi32 user32 shell32 dwmapi winhttp ws2_32)
 
 # legacy_stdio_definitions 只有 MSVC 的 CRT 提供，MinGW GCC 没有
