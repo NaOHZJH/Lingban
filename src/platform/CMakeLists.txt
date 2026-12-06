@@ -8,8 +8,8 @@ target_compile_features(desktop_pet_platform PRIVATE cxx_std_20)
 if(MSVC)
   target_compile_options(desktop_pet_platform PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
 endif()
-target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log user32 gdi32 shell32 ole32 ws2_32
-                                             winhttp)
+target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log desktop_pet_character user32 gdi32
+                                             shell32 ole32 ws2_32 winhttp)
 set_target_properties(desktop_pet_platform PROPERTIES OUTPUT_NAME platform
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build")
 
@@ -21,6 +21,6 @@ if(DESKTOP_PET_BUILD_TESTS)
   if(MSVC)
     target_compile_options(settings_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
   endif()
-  target_link_libraries(settings_tests PRIVATE shell32 ole32)
+  target_link_libraries(settings_tests PRIVATE desktop_pet_character shell32 ole32)
   add_test(NAME settings_tests COMMAND settings_tests)
 endif()

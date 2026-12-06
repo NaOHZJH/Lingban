@@ -8,6 +8,7 @@
 
 #include "../pet/include/host_message.hpp"
 #include "../pet/include/log.hpp"
+#include "card.hpp"
 #include "process.hpp"
 #include "settings.hpp"
 #include "settings_window.hpp"
@@ -140,7 +141,8 @@ void stopPet(Process &pet, Log &logger)
 
 // 服务程序按 打包产物 > 仓库 .venv > py 启动器 依次尝试; pet 自己扫 8000-8010, 晚启动也能接上
 // shortcut: 只认这三种位置, 换部署布局时要同步改这里
-bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir, int &servicePort)
+bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir,
+                  const std::filesystem::path &configPath, int &servicePort)
 {
     // 起得来但要 0.7s 内就退出, 基本是没装好或配置有问题: 记一笔, 不再试下一个位置
     const auto spawn = [&](const std::wstring &command, const std::filesystem::path &workdir,
@@ -159,20 +161,21 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
     };
 
     servicePort = freePort();
-    const std::wstring port = L" --port " + std::to_wstring(servicePort);
+    const std::wstring args =
+        L" --port " + std::to_wstring(servicePort) + L" --config " + quoted(configPath);
     const std::filesystem::path packaged = dir / L"ai_service" / L"ai_service.exe";
     if (std::filesystem::exists(packaged))
-        return spawn(quoted(packaged) + port, dir, packaged.string());
+        return spawn(quoted(packaged) + args, dir, packaged.string());
 
     std::error_code ec;
     const std::filesystem::path root = std::filesystem::weakly_canonical(dir / L"..", ec);
     const std::filesystem::path pythonw = root / L".venv" / L"Scripts" / L"pythonw.exe";
     if (std::filesystem::exists(pythonw))
-        return spawn(quoted(pythonw) + L" -m ai_service" + port, root, pythonw.string());
+        return spawn(quoted(pythonw) + L" -m ai_service" + args, root, pythonw.string());
 
     // py 启动器场景: 仓库是 src 布局且可能没装进解释器, 让 python 从仓库 src 里 import
     SetEnvironmentVariableW(L"PYTHONPATH", (root / L"src").wstring().c_str());
-    if (spawn(L"py -3.13 -m ai_service" + port, root, "py -3.13 -m ai_service"))
+    if (spawn(L"py -3.13 -m ai_service" + args, root, "py -3.13 -m ai_service"))
         return true;
 
     logger.error("Platform",
@@ -200,17 +203,34 @@ int main()
     const std::wstring session = L"platform_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
     const auto startPet = [&] {
         std::filesystem::path target = settings.pet;
+        std::wstring cardArgs;
+        if (settings.characterCard.empty() == false)
+        {
+            CharacterCard card;
+            std::string error;
+            if (loadCharacterCard(settings.characterCard, card, error))
+            {
+                target = card.appearance;
+                cardArgs = L" --card " + quoted(settings.characterCard);
+            }
+            else
+            {
+                logger.warning("Platform", "Character card invalid; using pet assets: " + error);
+            }
+        }
         if (isPetDirectory(target) == false)
         {
             const auto candidates = petDirectories(assets, settings); // 首次运行/目录被删: 退回内置素材
             target = candidates.empty() ? std::filesystem::path() : candidates.front();
+            cardArgs.clear();
         }
         if (target.empty())
         {
             logger.error("Platform", "No pet assets under " + assets.string());
             return;
         }
-        if (pet.start(quoted(dir / L"pet.exe") + L" " + quoted(target) + L" " + session, dir))
+        if (pet.start(quoted(dir / L"pet.exe") + L" " + quoted(target) + L" " + session + cardArgs,
+                      dir))
             job.assign(pet.native());
         else
             logger.error("Platform", "Failed to start pet.exe: " + std::to_string(GetLastError()));
@@ -219,7 +239,13 @@ int main()
     bool quit = false;
     SettingsWindow window(logger, paths, assets, [&](const Settings &saved) {
         const bool restartService = serviceSettingsChanged(settings, saved);
-        const bool restartPet = settings.pet.lexically_normal() != saved.pet.lexically_normal();
+        const bool hadCard = settings.characterCard.empty() == false;
+        const bool hasCard = saved.characterCard.empty() == false;
+        const bool restartPet =
+            (hadCard || hasCard)
+                ? (settings.characterCard != saved.characterCard ||
+                   settings.bundleSignature != saved.bundleSignature)
+                : (settings.pet.lexically_normal() != saved.pet.lexically_normal());
         settings = saved;
         // 只重启受影响的部分: 换形象不打断 AI 会话
         if (restartPet)
@@ -227,7 +253,7 @@ int main()
         if (restartService)
         {
             stopService(service, servicePort, logger);
-            startService(service, job, logger, dir, servicePort);
+            startService(service, job, logger, dir, paths.config, servicePort);
         }
         if (restartPet)
             startPet();
@@ -237,7 +263,7 @@ int main()
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
 
-    startService(service, job, logger, dir, servicePort); // 服务先起, 桌宠扫不到会自己重扫
+    startService(service, job, logger, dir, paths.config, servicePort); // 服务先起, 桌宠扫不到会自己重扫
     startPet();
 
     MSG message{};

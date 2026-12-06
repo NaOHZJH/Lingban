@@ -25,6 +25,13 @@ base_url = "https://example.invalid/v1"
 model = """ + "\'\'\'multi\\nline\'\'\'" + """
 api_key = "fake"
 """,
+    """[model]
+base_url = "https://example.invalid/v1"
+model = "m"
+api_key = "fake"
+[character]
+card = "characters/demo/card.json"
+""",
 ]
 for fixture in fixtures:
     with tempfile.TemporaryDirectory(prefix="lingban-interop-") as folder:
@@ -38,4 +45,4 @@ for fixture in fixtures:
         before = config.read_bytes()
         subprocess.run([str(binary), folder], check=True)
         assert config.read_bytes() == before, "No-op save changed config"
-print("3 TOML interop fixtures passed, including no-op saves")
+print("4 TOML interop fixtures passed, including no-op saves")

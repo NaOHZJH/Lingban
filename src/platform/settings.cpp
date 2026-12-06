@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include "card.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -35,7 +36,8 @@ void writeFile(const std::filesystem::path& path, const std::string& text)
 
 void replaceFile(const std::filesystem::path& from, const std::filesystem::path& to)
 {
-    if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    if (!MoveFileExW(from.wstring().c_str(), to.wstring().c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         throw std::runtime_error("Cannot replace settings");
 }
 
@@ -44,7 +46,7 @@ struct SettingsLock
     HANDLE handle;
     explicit SettingsLock(const SettingsPaths& paths) {
         std::filesystem::create_directories(paths.root);
-        handle = CreateFileW((paths.root / L"settings.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
+        handle = CreateFileW((paths.root / L"settings.lock").wstring().c_str(), GENERIC_READ | GENERIC_WRITE,
                             0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Settings are busy");
     }
@@ -95,6 +97,51 @@ void readConfig(const std::filesystem::path& file, Settings& settings)
     settings.apiKey = get("model", "api_key");
     settings.apiKeyEnv = get("model", "api_key_env");
     settings.logLevel = get("logging", "level", "INFO");
+
+    // 角色卡配置单独防御式解析：坏卡只记 characterError，让设置界面仍能打开修复。
+    settings.characterCard.clear();
+    settings.characterCardRaw.clear();
+    settings.personaSignature.clear();
+    settings.bundleSignature.clear();
+    settings.characterError.clear();
+    try
+    {
+        auto character = table["character"];
+        if (character)
+        {
+            auto* section = character.as_table();
+            if (section == nullptr)
+            {
+                settings.characterError = L"character 必须为表";
+                return;
+            }
+            for (const auto& [key, value] : *section)
+                if (key.str() != "card")
+                {
+                    settings.characterError = L"character 存在未知字段";
+                    return;
+                }
+            const auto value = (*section)["card"].value<std::string>();
+            if (value.has_value() == false || value->empty())
+            {
+                settings.characterError = L"character.card 必须为非空字符串";
+                return;
+            }
+            settings.characterCardRaw = *value;
+            std::filesystem::path cardPath = toWide(*value);
+            if (cardPath.is_absolute() == false)
+                cardPath = file.parent_path() / cardPath;
+            std::error_code ec;
+            const auto normalized = std::filesystem::weakly_canonical(cardPath, ec);
+            if (!ec)
+                cardPath = normalized;
+            applyCharacterCard(settings, cardPath);
+        }
+    }
+    catch (const std::exception&)
+    {
+        settings.characterError = L"character 配置无效";
+    }
 }
 
 void readState(const std::filesystem::path &file, Settings &settings)
@@ -117,6 +164,31 @@ void readState(const std::filesystem::path &file, Settings &settings)
     } // 文件坏了当没有, 下次保存覆盖
 }
 } // namespace
+
+bool applyCharacterCard(Settings &settings, const std::filesystem::path &cardPath)
+{
+    settings.characterError.clear();
+    settings.personaSignature.clear();
+    settings.bundleSignature.clear();
+    if (cardPath.empty())
+    {
+        settings.characterCard.clear();
+        return true;
+    }
+    settings.characterCard = cardPath;
+    CharacterCard card;
+    std::string error;
+    if (loadCharacterCard(cardPath, card, error) == false)
+    {
+        settings.characterError = toWide(error);
+        settings.personaSignature = "invalid";
+        settings.bundleSignature = "invalid";
+        return false;
+    }
+    settings.personaSignature = characterPersonaSignature(cardPath);
+    settings.bundleSignature = characterBundleSignature(cardPath);
+    return true;
+}
 
 const std::vector<Provider> &providers()
 {
@@ -169,7 +241,9 @@ bool serviceSettingsChanged(const Settings& before, const Settings& after)
 {
     return before.baseUrl != after.baseUrl || before.model != after.model ||
         before.apiKey != after.apiKey || before.apiKeyEnv != after.apiKeyEnv ||
-        before.logLevel != after.logLevel || parseConfig(before.configSnapshot) != parseConfig(after.configSnapshot);
+        before.logLevel != after.logLevel ||
+        before.personaSignature != after.personaSignature ||
+        parseConfig(before.configSnapshot) != parseConfig(after.configSnapshot);
 }
 
 bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& error)
@@ -194,6 +268,21 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
         if (!settings.apiKey.empty()) model->insert_or_assign("api_key", settings.apiKey);
         else if (!settings.apiKeyEnv.empty()) model->insert_or_assign("api_key_env", settings.apiKeyEnv);
         if (logging) logging->insert_or_assign("level", settings.logLevel);
+        // 只有用户本次改过角色卡选择时才改写 [character]；否则保留原文（含损坏段）。
+        if (settings.characterDirty)
+        {
+            if (settings.characterCardRaw.empty())
+            {
+                table.erase("character");
+            }
+            else
+            {
+                if (!table.contains("character")) table.insert("character", toml::table{});
+                auto* character = table["character"].as_table();
+                if (!character) throw std::runtime_error("Invalid character table");
+                character->insert_or_assign("card", settings.characterCardRaw);
+            }
+        }
         std::ostringstream formatted;
         formatted << table;
         const auto config = table == parseConfig(settings.configSnapshot)
@@ -239,17 +328,7 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
 
 bool isPetDirectory(const std::filesystem::path &directory)
 {
-    std::error_code ec;
-    for (const auto &action : std::filesystem::directory_iterator(directory, ec))
-    {
-        if (action.is_directory() == false)
-            continue;
-        std::error_code inner;
-        for (const auto &file : std::filesystem::directory_iterator(action.path(), inner))
-            if (file.is_regular_file() && file.path().extension() == L".png")
-                return true;
-    }
-    return false;
+    return isPetAppearanceDirectory(directory);
 }
 
 std::vector<std::filesystem::path> petDirectories(const std::filesystem::path &assetsDirectory, const Settings &settings)
@@ -272,28 +351,4 @@ std::vector<std::filesystem::path> petDirectories(const std::filesystem::path &a
     for (const auto &path : settings.pets)
         add(path); // 目录被删/挪走后自动从列表消失
     return result;
-}
-
-std::string toUtf8(const std::wstring &text)
-{
-    if (text.empty())
-        return {};
-    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0, nullptr, nullptr);
-    if (size <= 0)
-        return {};
-    std::string out((std::size_t)size, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), out.data(), size, nullptr, nullptr);
-    return out;
-}
-
-std::wstring toWide(const std::string &text)
-{
-    if (text.empty())
-        return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0);
-    if (size <= 0)
-        return {};
-    std::wstring out((std::size_t)size, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), out.data(), size);
-    return out;
 }

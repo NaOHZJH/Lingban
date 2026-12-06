@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <vector>
 #include <windows.h>
 
 // 原生 Win32 控件的设置窗口; 保存成功并落盘后才回调 onSaved(由调用方重启子进程)
@@ -25,6 +26,10 @@ class SettingsWindow
     void load();
     void selectProvider(int index, bool keepModel);
     void browsePet();
+    void browseCharacter();
+    void refreshCharacters(const std::filesystem::path &select);
+    void updateCharacterControls();
+    std::filesystem::path selectedCharacter() const;
     void save();
 
     HWND control(int id) const { return GetDlgItem(window, id); }
@@ -45,4 +50,7 @@ class SettingsWindow
     int dpi = 96;
     Settings settings;
     std::vector<std::filesystem::path> pets; // 下拉框顺序, 与选中索引对应
+    std::vector<std::filesystem::path> characters;   // 索引 0 为空路径（不使用角色卡）
+    std::vector<std::wstring> characterLabels;
+    bool characterSelectionChanged = false;
 };

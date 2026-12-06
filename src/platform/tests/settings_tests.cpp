@@ -93,7 +93,7 @@ int main(int argc, char** argv)
     check(!serviceSettingsChanged(saved, petOnly));
     check(!save(paths, original, error)); // stale editor must not overwrite current settings
     const auto beforeFailure = load(paths);
-    HANDLE locked = CreateFileW(paths.state.c_str(), GENERIC_READ, FILE_SHARE_READ,
+    HANDLE locked = CreateFileW(paths.state.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ,
                                 nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     check(locked != INVALID_HANDLE_VALUE);
     auto failed = beforeFailure; failed.model = "must-not-commit";
@@ -118,6 +118,57 @@ int main(int argc, char** argv)
     check(!save(paths, invalid, error));
     { std::ifstream f(paths.config); std::string text((std::istreambuf_iterator<char>(f)), {});
       check(text == "[model\n"); }
+
+    // [character] 读写、model-only 保存保留、清除、损坏段不被静默覆盖。
+    const path charRoot = paths.root / L"characters" / L"demo";
+    create_directories(charRoot / L"appearance" / L"idle", ec);
+    { std::ofstream f(charRoot / L"appearance" / L"idle" / L"frame_00.png"); f << "png"; }
+    { std::ofstream f(charRoot / L"persona.md"); f << "prompt"; }
+    { std::ofstream f(charRoot / L"card.json"); f << R"({
+        "schema_version": 1, "id": "demo", "version": "1", "name": "测试",
+        "prompt_file": "persona.md", "appearance": "appearance"
+    })"; }
+    { std::ofstream f(paths.config); f << "[model]\nbase_url = 'https://example.invalid/v1'\n"
+        "model = 'm'\napi_key = 'k'\n[character]\ncard = 'characters/demo/card.json'\n"; }
+    auto withCard = load(paths);
+    check(withCard.loadError.empty() && withCard.characterError.empty());
+    check(withCard.characterCard == weakly_canonical(charRoot / L"card.json"));
+    check(withCard.characterCardRaw == "characters/demo/card.json");
+    check(withCard.personaSignature != "invalid" && withCard.personaSignature.empty() == false);
+    check(withCard.bundleSignature.empty() == false);
+
+    auto modelOnly = withCard;
+    modelOnly.model = "m2";
+    check(save(paths, modelOnly, error));
+    auto preserved = load(paths);
+    check(preserved.characterCardRaw == "characters/demo/card.json");
+    check(preserved.personaSignature == withCard.personaSignature);
+
+    auto beforePrompt = load(paths);
+    { std::ofstream f(charRoot / L"persona.md"); f << "changed prompt"; }
+    auto afterPrompt = load(paths);
+    check(serviceSettingsChanged(beforePrompt, afterPrompt));
+    check(afterPrompt.bundleSignature != beforePrompt.bundleSignature);
+
+    auto builtin = load(paths);
+    builtin.characterDirty = true;
+    builtin.characterCardRaw.clear();
+    check(save(paths, builtin, error));
+    auto cleared = load(paths);
+    check(cleared.characterCard.empty());
+    check(cleared.configSnapshot.find("[character]") == std::string::npos);
+
+    { std::ofstream f(paths.config); f << "[model]\nbase_url = 'https://example.invalid/v1'\n"
+        "model = 'm'\napi_key = 'k'\n[character]\nextra = 1\n"; }
+    auto brokenSection = load(paths);
+    check(brokenSection.loadError.empty());
+    check(brokenSection.characterError.empty() == false);
+    auto repaired = brokenSection;
+    repaired.model = "m3";
+    repaired.characterDirty = false;
+    check(save(paths, repaired, error));
+    { std::ifstream f(paths.config); std::string text((std::istreambuf_iterator<char>(f)), {});
+      check(text.find("extra = 1") != std::string::npos); }
 
     remove_all(root, ec);
     std::cerr << failures << " settings failures\n";

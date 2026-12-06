@@ -26,6 +26,14 @@ struct Settings
     std::filesystem::path pet;               // 当前素材目录(绝对路径)
     std::vector<std::filesystem::path> pets; // 用户添加过的目录
 
+    // 角色卡：characterCard 为空表示使用内置人格 + 旧的形象选择。
+    std::filesystem::path characterCard; // 解析后的绝对路径
+    std::string characterCardRaw;        // config.toml 中的原文
+    std::string personaSignature;        // 卡 JSON + 提示词；无效时为 "invalid"
+    std::string bundleSignature;         // 人格 + 形象素材
+    std::wstring characterError;         // 卡无效时给界面看的提示
+    bool characterDirty = false;         // 仅内存：用户本次改过角色卡选择
+
     std::string configSnapshot;
     std::string stateSnapshot;
     std::wstring loadError;
@@ -47,6 +55,9 @@ bool save(const SettingsPaths &paths, const Settings &settings, std::wstring &er
 // 素材目录的判据: 至少一个动作子目录里有 png, 与 Anime 的读取规则一致
 bool isPetDirectory(const std::filesystem::path &directory);
 std::vector<std::filesystem::path> petDirectories(const std::filesystem::path &assetsDirectory, const Settings &settings);
+
+// 加载角色卡并填充 characterCard/signatures/error；空路径表示内置角色。
+bool applyCharacterCard(Settings &settings, const std::filesystem::path &cardPath);
 
 std::string toUtf8(const std::wstring &text);
 std::wstring toWide(const std::string &text);
