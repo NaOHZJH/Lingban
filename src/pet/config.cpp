@@ -10,7 +10,7 @@
 
 namespace
 {
-const char* FILE_NAME   = "animation.conf";
+const char* FILE_NAME   = "card.conf";
 const double minFrameMs = 10.0;   // 手改失误护栏: 小于 10ms 看不出动作
 const double maxFrameMs = 2000.0; // 大于 2s 像卡死
 

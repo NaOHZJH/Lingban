@@ -35,8 +35,8 @@ int main(int argc, char** argv)
 
     // 落盘往返: 引号/反斜杠/中文路径都要原样读回
     const path pet = root / L"pets" / L"小猫";
-    create_directories(pet / L"idle", ec);
-    { std::ofstream frame(pet / L"idle" / L"frame_00.png"); frame << "png"; }
+    create_directories(pet / L"appearance" / L"idle", ec);
+    { std::ofstream frame(pet / L"appearance" / L"idle" / L"frame_00.png"); frame << "png"; }
 
     const SettingsPaths paths{root / L"state", root / L"state" / L"config.toml",
                               root / L"state" / L"platform.json"};
@@ -57,11 +57,13 @@ int main(int argc, char** argv)
     check(back.pet == pet);
     check(back.pets.size() == 1 && back.pets[0] == pet);
 
-    // 目录扫描: 含 png 动作子目录才算素材, 已登记目录排在后面
+    // 目录扫描: appearance/<动作> 里有 png 才算素材, 已登记目录排在后面
     const path assets = root / L"assets";
-    create_directories(assets / L"default" / L"walk", ec);
-    { std::ofstream frame(assets / L"default" / L"walk" / L"frame_01.png"); frame << "png"; }
-    create_directories(assets / L"empty" / L"walk", ec); // 没有 png, 不算
+    create_directories(assets / L"default" / L"appearance" / L"walk", ec);
+    { std::ofstream frame(assets / L"default" / L"appearance" / L"walk" / L"frame_01.png"); frame << "png"; }
+    create_directories(assets / L"empty" / L"appearance" / L"walk", ec); // 没有 png, 不算
+    create_directories(assets / L"legacy" / L"walk", ec); // 旧扁平布局, 不再识别
+    { std::ofstream frame(assets / L"legacy" / L"walk" / L"frame_01.png"); frame << "png"; }
     const auto list = petDirectories(assets, back);
     check(list.size() == 2);
     check(list.front() == (assets / L"default").lexically_normal());

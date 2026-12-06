@@ -15,8 +15,9 @@ namespace
 
 Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directory)
 {
+    const auto appearance = directory / L"appearance"; // 角色目录下固定一层动画素材
     std::error_code ec;
-    for (const auto &entry : std::filesystem::directory_iterator(directory, ec))
+    for (const auto &entry : std::filesystem::directory_iterator(appearance, ec))
     {
         if (entry.is_directory() == false)
             continue;
@@ -46,12 +47,12 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directo
     }
     if (ec)
     {
-        logger.error("Anime", "Failed to read " + utf8(directory) + ": " + ec.message());
+        logger.error("Anime", "Failed to read " + utf8(appearance) + ": " + ec.message());
         return;
     }
     if (clips.empty())
     {
-        logger.error("Anime", "No frames under " + utf8(directory));
+        logger.error("Anime", "No frames under " + utf8(appearance));
         return;
     }
 

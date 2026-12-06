@@ -19,14 +19,15 @@ int main() {
     const auto dir = std::filesystem::temp_directory_path() /
         ("lingban-animation-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(dir);
-    { std::ofstream f(dir / "animation.conf"); f << "idle 320\n@steps 1e100\n@bake 1\n"; }
+    { std::ofstream f(dir / "card.conf"); f << "idle 320\n@steps 1e100\n@bake 1\n"; }
+    { std::ofstream f(dir / "animation.conf"); f << "idle 999\n"; } // 旧文件名不再读取
     Log logger;
     Config config(logger, dir, {{"idle", 2}}, dir / "user");
     check(config.frameMs("idle") == 320 && config.getSteps() == interpolation::maxSteps && config.getBake());
     const auto empty = dir / "read-only-assets"; // 没有配置: 默认不插帧, 且不往素材目录写文件
     std::filesystem::create_directory(empty);
     Config defaults(logger, empty, {{"idle", 2}}, dir / "user");
-    check(!std::filesystem::exists(empty / "animation.conf"));
+    check(!std::filesystem::exists(empty / "card.conf"));
     check(defaults.frameMs("idle") == 1500);
     check(defaults.getSteps() == interpolation::defaultSteps && defaults.getBake() == false);
     check(std::filesystem::exists(dir / "user" / "animations"));

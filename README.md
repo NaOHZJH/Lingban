@@ -232,7 +232,7 @@ cmake --build --preset default
 ctest --preset default
 ```
 
-产物为 `build/pet.exe`、`build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）与统一入口 `build/platform.exe`。素材在 `build/assets/`，经 `platform.exe` 启动时按绝对路径传给桌宠，不再依赖启动目录。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。
+产物为 `build/pet.exe`、`build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）与统一入口 `build/platform.exe`。素材在 `build/assets/<角色名>/`（`card.conf` + `appearance/<动作>/*.png`），经 `platform.exe` 启动时按角色目录绝对路径传给桌宠，不再依赖启动目录。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。
 
 ## 统一入口 platform（2026-12-03）
 
@@ -240,9 +240,9 @@ ctest --preset default
 
 - 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
 - 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
-- 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前素材目录，`pets` 为添加过的目录，只登记路径、不复制）。
+- 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前角色目录，`pets` 为添加过的目录，只登记路径、不复制）。
 - 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
-- `pet.exe` 接受绝对素材目录参数（也兼容原来的 `assets/<名字>`），素材读取改为宽路径 + 内存解码，中文目录名可用。
+- `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
 
 构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖。
 
@@ -259,9 +259,9 @@ ctest --preset default
 - 仅修改素材列表无需重启；切换形象只重启 pet；AI 配置变化才重启后端。
   更换形象会重建气泡界面，但后端仍保留原会话上下文。
 - C++ 日志位于 %LOCALAPPDATA%\DesktopPet\logs。
-  动画素材目录只读；每个素材路径的用户覆盖位于
-  %LOCALAPPDATA%\DesktopPet\animations\<路径标识>\animation.conf。
-  首次使用复制素材自带配置，或生成默认配置；后续优先读取用户覆盖。
+  动画素材目录只读；每个角色目录的用户覆盖位于
+  %LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf。
+  首次使用复制角色自带的 card.conf，或生成默认配置；后续优先读取用户覆盖。
   移动素材目录会使用新的路径标识。
 - 验证：MSVC Debug 全量构建、CTest 5 组、配置占用失败/回滚/中断恢复、
   TOML 跨语言往返及无变化保存、动画配置不写素材目录。

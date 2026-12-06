@@ -222,7 +222,7 @@ void SettingsWindow::browsePet()
 {
     BROWSEINFOW info{};
     info.hwndOwner = window;
-    info.lpszTitle = L"选择桌宠文件夹（需要包含 idle、walk 等动作子目录）";
+    info.lpszTitle = L"选择桌宠角色文件夹（需要包含 appearance\\idle 等动作子目录）";
     info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     PIDLIST_ABSOLUTE item = SHBrowseForFolderW(&info);
     if (item == nullptr)
@@ -236,7 +236,7 @@ void SettingsWindow::browsePet()
     const std::filesystem::path chosen = std::filesystem::path(path).lexically_normal();
     if (isPetDirectory(chosen) == false)
     {
-        MessageBoxW(window, L"这个文件夹里没有动作子目录（例如 idle\\frame_00.png）。", L"不是桌宠素材",
+        MessageBoxW(window, L"这个文件夹里没有 appearance\\idle 之类的动作子目录。", L"不是桌宠素材",
                     MB_ICONWARNING);
         return;
     }

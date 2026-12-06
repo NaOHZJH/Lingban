@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// 素材 animation.conf 为只读默认值；可写覆盖保存到用户数据目录。
+// 角色目录下的 card.conf 为只读默认值；可写覆盖保存到用户数据目录。
 class Config
 {
   private:

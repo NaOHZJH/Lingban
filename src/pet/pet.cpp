@@ -118,7 +118,7 @@ int main()
     LocalFree(argv);
     std::error_code error;
     if (std::filesystem::is_directory(directory, error) == false)
-        directory = std::filesystem::path(L"assets") / directory; // 直接运行 pet.exe 时仍按 build/assets/<名字> 找
+        directory = std::filesystem::path(L"assets") / directory; // 直接运行 pet.exe 时仍按 build/assets/<角色名> 找
 
     Log logger;
     Graphic graphic("Lingban Pet", logger);
