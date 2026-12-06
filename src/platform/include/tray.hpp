@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../pet/include/log.hpp"
+#include "log.hpp"
 #include <functional>
 
 // 任务栏托盘图标: 右键菜单 设置/退出, 消息由 platform 的消息循环派发

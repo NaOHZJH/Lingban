@@ -1,4 +1,4 @@
-#include "settings.hpp"
+#include "include/settings.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX

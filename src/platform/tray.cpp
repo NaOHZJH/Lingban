@@ -1,4 +1,4 @@
-#include "tray.hpp"
+#include "include/tray.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX

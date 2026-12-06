@@ -49,3 +49,6 @@ void postToWindows(unsigned long processId, UINT message);
 // 8000-8010 里第一个能绑定的端口, pet 扫同一区间
 // shortcut: 绑定后立刻释放, 与恰好抢占端口的程序存在竞态
 int freePort();
+
+// 给路径加双引号, 供 CreateProcessW 的命令行使用
+std::wstring quotePath(const std::filesystem::path &path);

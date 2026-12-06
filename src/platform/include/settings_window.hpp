@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../pet/include/log.hpp"
+#include "log.hpp"
 #include "settings.hpp"
 
 #include <filesystem>
