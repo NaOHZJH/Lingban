@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cwctype>
 #include <fstream>
+#include <random>
 #include <system_error>
 
 static_assert(config_ini::kMaxSteps == interpolation::maxSteps,
@@ -21,6 +22,13 @@ std::string lower(std::string text)
     for (char& c : text)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return text;
+}
+
+// 同一情绪配了多个动作时随机挑一个: 每次用同一颗引擎, 免得每次引用都重新播种。
+std::mt19937& emotionRandomEngine()
+{
+    static std::mt19937 engine{std::random_device{}()};
+    return engine;
 }
 
 std::string utf8(const std::filesystem::path& path)
@@ -178,8 +186,15 @@ std::string Config::emotionAction(const std::string& emotion) const
     if (name == "neutral")
         return {}; // 中性不覆盖普通动作
     const auto mapped = values.emotionAnimation.find(name);
-    if (mapped != values.emotionAnimation.end())
-        return mapped->second;
+    if (mapped != values.emotionAnimation.end() && mapped->second.empty() == false)
+    {
+        const auto& candidates = mapped->second;
+        if (candidates.size() == 1)
+            return candidates.front();
+        // 写了好几个候选: 随机挑一个, 同一个情绪每次表现不一样
+        std::uniform_int_distribution<std::size_t> pick(0, candidates.size() - 1);
+        return candidates[pick(emotionRandomEngine())];
+    }
     for (const auto& action : actions)
         if (lower(action.name) == name)
             return action.name;

@@ -625,14 +625,37 @@ void applyEmotions(const Raw& raw, const std::vector<config_ini::Action>& action
                     "empty animation, using fallback");
             continue;
         }
-        const config_ini::Action* action = findAction(actions, field->second.value);
-        if (action == nullptr)
+        // 一行可以写多个候选动作（逗号分隔），运行时随机挑一个。
+        // 单个名字的老写法照旧可用。
+        std::vector<std::string> candidates;
+        const std::string& text = field->second.value;
+        std::size_t begin = 0;
+        while (begin <= text.size())
+        {
+            const std::size_t comma = text.find(',', begin);
+            const std::string token =
+                trim(comma == std::string::npos ? text.substr(begin)
+                                                : text.substr(begin, comma - begin));
+            if (token.empty() == false)
+            {
+                const config_ini::Action* action = findAction(actions, token);
+                if (action == nullptr)
+                    warning(diagnostics, field->second.file, field->second.line,
+                            "unknown animation " + token + "; ignored");
+                else
+                    candidates.push_back(action->name);
+            }
+            if (comma == std::string::npos)
+                break;
+            begin = comma + 1;
+        }
+        if (candidates.empty())
         {
             warning(diagnostics, field->second.file, field->second.line,
-                    "unknown animation " + field->second.value + "; using fallback");
+                    std::string("no usable animation for ") + emotion + "; using fallback");
             continue;
         }
-        values.emotionAnimation[emotion] = action->name;
+        values.emotionAnimation[emotion] = candidates;
     }
 }
 } // namespace

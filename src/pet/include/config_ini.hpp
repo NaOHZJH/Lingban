@@ -42,7 +42,8 @@ struct Values
     double scale   = 1.0;
     double fps     = 0; // [animations].fps; 0 = 未配置, 主循环沿用默认 20ms
     std::map<std::string, double> frameMs;
-    std::map<std::string, std::string> emotionAnimation; // [emotions]: 情绪 -> 动作名
+    // [emotions]: 情绪 -> 候选动作名。写多个（逗号分隔）时由 Config 随机挑一个。
+    std::map<std::string, std::vector<std::string>> emotionAnimation;
 };
 
 struct Result
