@@ -204,7 +204,14 @@ unsigned int Anime::update()
     if (current == nullptr)
         return 0;
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - clipStart);
-    sample = interpolation::sample(*current, frameMs, static_cast<double>(elapsed.count()), steps);
+    return update(static_cast<double>(elapsed.count()));
+}
+
+unsigned int Anime::update(double elapsedMs)
+{
+    if (current == nullptr)
+        return 0;
+    sample = interpolation::sample(*current, frameMs, elapsedMs, steps);
     return sample.a;
 }
 

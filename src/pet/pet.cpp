@@ -37,6 +37,12 @@ namespace
 
     const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久就算拖动; 松开时的单击判定另看位移和时长
 
+    // 一个走路循环迈出去的距离, 用窗口宽度的比例表示（与 DPI / 屏幕缩放无关）。
+    // 这个值把「位移」和「腿的摆动」绑定在一起：动画按走过的距离推进而不是按时间，
+    // 所以速度多慢、加减速多明显，脚底都不会打滑。
+    //   调大 -> 每一步迈得更远、步频更慢；调小 -> 小碎步、步频更快。
+    constexpr double WALK_STRIDE_RATIO = 0.51;
+
     // 无人操作时自己溜达: 待机几秒 -> 缓动走向随机目标 -> 再待机
     struct Wander
     {
@@ -44,6 +50,8 @@ namespace
         bool walking = false;
         bool faceLeft = false; // walk 贴图朝右, 向左走时镜像
         double startX = 0, startY = 0, targetX = 0, targetY = 0;
+        double totalDistance = 0.0; // 这一趟总共要走多远
+        double traveledPx = 0.0;    // 已经走了多远, 给走路的距离驱动动画用
         std::chrono::steady_clock::time_point walkStart, walkEnd, nextMoveAt;
 
         double uniform(double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); }
@@ -74,8 +82,8 @@ namespace
             {
                 const int unit = std::max(1, std::min(width, height));
                 // 屏幕坐标 y 向下: 向下的步子比向上的多, 撞到底边被 clamp 截停, 宠物因此多在下方活动
-                double dx = unit * uniform(-4.0, 4.0);
-                double dy = uniform(0.0, 1.0) < 0.7 ? unit * uniform(1.0, 3.0) : -unit * uniform(0.5, 1.5);
+                double dx = unit * uniform(-3.0, 3.0);
+                double dy = uniform(0.0, 1.0) < 0.7 ? unit * uniform(0.8, 2.2) : -unit * uniform(0.4, 1.2);
                 double tx = std::clamp(curX + dx, (double)areaX, (double)maxX);
                 double ty = std::clamp(curY + dy, (double)areaY, (double)maxY);
                 double distance = std::hypot(tx - curX, ty - curY);
@@ -83,7 +91,11 @@ namespace
                     continue; // 已经贴底又抽到向下, clamp 后几乎没动, 重抽
 
                 auto now = std::chrono::steady_clock::now();
-                double seconds = std::clamp(distance / (unit * 0.5), 0.6, 8.0);
+                // 0.22 而不是原来的 0.5: 平均约 84px/s（窗口 392 高），配合 1280ms 的走路循环，
+                // 看起来是一步一步挪而不是滑行。提升会让步频跟不上、脚底打滑更明显。
+                double seconds = std::clamp(distance / (unit * 0.22), 1.0, 16.0);
+                totalDistance = distance;
+                traveledPx = 0.0;
                 startX = curX, startY = curY, targetX = tx, targetY = ty;
                 faceLeft = tx < curX; // 每趟只在起步时定朝向, 走到一半不改, 免得坐标抖动来回翻
                 walkStart = now;
@@ -112,10 +124,12 @@ namespace
             if (t >= 1.0)
             {
                 glfwSetWindowPos(window, (int)std::lround(targetX), (int)std::lround(targetY));
+                traveledPx = totalDistance;
                 rest(now);
                 return false;
             }
             double e = t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) * (2 - 2 * t) / 2; // easeInOutQuad: 起步加速, 到点减速
+            traveledPx = totalDistance * e;
             glfwSetWindowPos(window, (int)std::lround(startX + (targetX - startX) * e),
                              (int)std::lround(startY + (targetY - startY) * e));
             return true;
@@ -392,7 +406,18 @@ int main()
         }
         anime.play(animation); // 拖动 > 单击 > 溜达 > 待机或 behavior.conf 指定的动作
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图
-        const unsigned int frame = anime.update();
+        // 走路：动画相位按「走过的距离」推进，不再按墙钟。
+        // 这样加减速时腿会跟着实际位移快慢走，脚底始终踩在地上；
+        // 其它动作照旧按时间推进。
+        double walkPhaseMs = -1.0;
+        if (walking && animation == "walk" && width > 0)
+        {
+            const double clipMs = anime.actionMs("walk");
+            const double stridePx = width * WALK_STRIDE_RATIO;
+            if (clipMs > 0.0 && stridePx > 0.0)
+                walkPhaseMs = wander.traveledPx / stridePx * clipMs;
+        }
+        const unsigned int frame = walkPhaseMs >= 0.0 ? anime.update(walkPhaseMs) : anime.update();
         if (frame != shownFrame || flip != shownFlip || anime.nextTexture() != shownNext || anime.mixFactor() != shownMix) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
         {
             shownFrame = frame;
