@@ -65,6 +65,10 @@ if(DESKTOP_PET_BUILD_CLIENT)
   add_subdirectory(src/client)
 endif()
 
+if(DESKTOP_PET_BUILD_PET OR DESKTOP_PET_BUILD_PLATFORM)
+  add_subdirectory(src/character)
+endif()
+
 if(DESKTOP_PET_BUILD_PET)
   add_subdirectory(src/pet)
 endif()
