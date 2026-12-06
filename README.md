@@ -352,6 +352,7 @@ frame_ms = 250     # 与 fps 二选一；同时出现时 frame_ms 优先
 - 合并顺序：内置默认 ← `<角色目录>/card.conf` ← `%LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf`；所有相对路径以角色目录为根。
 - 诊断分级：语法/未知节/未知键/单字段非法 → Warning 并用默认值；`[meta].version` 高于当前版本 → Error，加载失败并保留上一份有效配置。
 - 热重载：pet 主循环约 1s 检查一次两份配置文件，成功则原子替换帧时长/插值设置；`bake` 与 `[window]` 变化需重启 pet 生效；失败保留旧配置并写日志/气泡提示。
+- `[animations].fps` 同时决定主循环轮询间隔 `min(20ms, 1000/fps)`（未配置 20ms，低帧率不会拖慢鼠标/点击采样）；每个 `[animations.<动作>].fps` 只影响该动作帧时长。
 - 旧逐行 `@steps`/`@bake`/`动作 毫秒` 格式仍可读取，但会在日志里提示迁移到 INI。
 
 构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖，配置解析/默认合并/校验/重载由 `animation_tests` 覆盖。

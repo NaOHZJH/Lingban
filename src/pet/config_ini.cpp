@@ -550,6 +550,7 @@ void applyAnimations(const Raw& raw, const std::vector<config_ini::Action>& acti
             if (parseDouble(trim(field->second.value), fps) && std::isfinite(fps) &&
                 fps >= 1.0 && fps <= 240.0)
             {
+                values.fps = fps; // 主循环轮询间隔也用它
                 for (const auto& action : actions)
                     values.frameMs[action.name] = 1000.0 / fps;
             }

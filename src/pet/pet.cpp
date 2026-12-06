@@ -363,7 +363,9 @@ int main()
             graphic.swapBuffers();
         }
         graphic.pollEvents();
-        std::this_thread::sleep_until(now + std::chrono::milliseconds(20));
+        const auto tick = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double, std::milli>(anime.tickMs()));
+        std::this_thread::sleep_until(now + tick);
     }
     return 0;
 }

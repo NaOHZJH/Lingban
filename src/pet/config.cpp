@@ -2,6 +2,7 @@
 #include "include/interpolation.hpp"
 #include "include/user_paths.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cwctype>
 #include <fstream>
@@ -160,4 +161,10 @@ double Config::frameMs(const std::string& action) const
 {
     const auto it = values.frameMs.find(action);
     return it == values.frameMs.end() ? 100.0 : it->second;
+}
+
+double Config::tickMs() const
+{
+    // 低帧率不拖慢主循环: 鼠标/点击判定都在这个循环里轮询
+    return values.fps > 0.0 ? std::min(20.0, 1000.0 / values.fps) : 20.0;
 }

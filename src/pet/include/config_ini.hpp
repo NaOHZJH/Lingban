@@ -40,6 +40,7 @@ struct Values
     int width      = 0; // 逻辑像素; 0 = 沿用屏幕比例自动
     int height     = 0;
     double scale   = 1.0;
+    double fps     = 0; // [animations].fps; 0 = 未配置, 主循环沿用默认 20ms
     std::map<std::string, double> frameMs;
 };
 

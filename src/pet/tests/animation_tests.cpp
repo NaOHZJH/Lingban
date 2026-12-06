@@ -1,10 +1,13 @@
+#include "include/anime.hpp"
 #include "include/config.hpp"
 #include "include/config_ini.hpp"
 #include "include/interpolation.hpp"
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <vector>
 
 namespace
 {
@@ -42,6 +45,15 @@ int main()
     check(sample.a == 10 && sample.b == 0);
     check(interpolation::sample({}, 100, 0, 3).a == 0);
 
+    // 帧文件自然排序: frame_109 排在 frame_11 之后, 前导零不影响帧号
+    std::vector<path> names{path(L"frame_11.png"), path(L"frame_109.png"), path(L"frame_2.png"),
+                            path(L"frame_00.png"), path(L"frame_01.png")};
+    std::sort(names.begin(), names.end(), framePathLess);
+    const std::vector<path> ordered{path(L"frame_00.png"), path(L"frame_01.png"),
+                                    path(L"frame_2.png"), path(L"frame_11.png"),
+                                    path(L"frame_109.png")};
+    check(names == ordered);
+
     const auto root = temp_directory_path() /
         ("lingban-animation-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
@@ -64,6 +76,7 @@ int main()
     check(ini.getWidth() == 320 && ini.getHeight() == 240 && ini.getScale() == 1.5);
     check(ini.frameMs("idle") == 320 && ini.frameMs("walk") == 200);
     check(ini.hasError() == false && ini.getDiagnostics().empty() == false); // unknown section
+    check(ini.tickMs() == 20); // fps = 20 被 20ms 上限压住
 
     // 单个字段非法: 用默认值 + Warning, 不中断
     const auto invalid = root / L"invalid";
@@ -77,6 +90,7 @@ int main()
     check(invalidConfig.getWidth() == 0 && invalidConfig.getHeight() == 0 && invalidConfig.getScale() == 1.0);
     check(invalidConfig.frameMs("idle") == 1500);
     check(invalidConfig.hasError() == false && invalidConfig.getDiagnostics().empty() == false);
+    check(invalidConfig.tickMs() == 20); // 没有全局 fps, 用默认
 
     // 版本过高: Error, 保留默认值
     const auto version = root / L"version";
@@ -101,6 +115,13 @@ int main()
     check(defaults.frameMs("idle") == 1500);
     check(defaults.getSteps() == interpolation::defaultSteps && defaults.getBake() == false);
     check(exists(root / L"user-empty" / L"animations"));
+
+    // 主循环间隔: 全局 fps 决定, 上限 20ms; 未配置用 20ms
+    check(defaults.tickMs() == 20);
+    const auto tickDir = root / L"tick";
+    write(tickDir / L"card.conf", "[animations]\nfps = 100\n");
+    Config fast(logger, tickDir, {{"idle", 2}}, root / L"user-tick");
+    check(fast.tickMs() == 10);
 
     // 热重载: 改覆盖文件 -> poll 生效; 版本错误保留旧值
     const auto overridePath = overrideFile(root / L"user-ini");

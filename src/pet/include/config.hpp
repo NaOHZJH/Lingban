@@ -27,6 +27,7 @@ class Config
            const std::filesystem::path& dataRoot = {});
 
     double frameMs(const std::string& action) const; // 构造/重载时已算好
+    double tickMs() const; // 主循环间隔: min(20ms, 1000/fps), 未配置 fps 时 20ms
     int getSteps() const { return values.steps; }
     bool getBake() const { return values.bake; }
     int getWidth() const { return values.width; }   // 0 = 自动

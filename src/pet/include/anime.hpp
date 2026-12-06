@@ -10,6 +10,9 @@
 #include <string>
 #include <vector>
 
+// frame_109.png 排在 frame_11.png 之后: 数字段按数值比, 其余按字符比
+bool framePathLess(const std::filesystem::path &left, const std::filesystem::path &right);
+
 // 一个角色的全部动作: 角色目录下的每个子目录是一段逐帧动画, 子目录名即动作名
 class Anime
 {
@@ -38,5 +41,6 @@ public:
     bool reloadConfig();                  // card.conf 变化时重读; false = 有 Error, 保留旧值
     unsigned int nextTexture() const { return sample.b; }
     float mixFactor() const { return sample.mix; }
+    double tickMs() const { return config ? config->tickMs() : 20.0; } // 主循环间隔, 热重载后自动生效
     bool getStatus() { return status; }
 };

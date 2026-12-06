@@ -13,6 +13,43 @@ namespace
     }
 } // namespace
 
+bool framePathLess(const std::filesystem::path &left, const std::filesystem::path &right)
+{
+    const std::wstring a = left.filename().native();
+    const std::wstring b = right.filename().native();
+    const auto digit = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
+    std::size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size())
+    {
+        if (digit(a[i]) && digit(b[j]))
+        {
+            std::size_t iEnd = i, jEnd = j;
+            while (iEnd < a.size() && digit(a[iEnd]))
+                ++iEnd;
+            while (jEnd < b.size() && digit(b[jEnd]))
+                ++jEnd;
+            std::size_t iNum = i, jNum = j;
+            while (iNum + 1 < iEnd && a[iNum] == L'0') // 007 与 7 数值相同
+                ++iNum;
+            while (jNum + 1 < jEnd && b[jNum] == L'0')
+                ++jNum;
+            const std::size_t iLen = iEnd - iNum, jLen = jEnd - jNum;
+            if (iLen != jLen)
+                return iLen < jLen; // 位数多的数值大
+            if (const int cmp = a.compare(iNum, iLen, b, jNum, jLen); cmp != 0)
+                return cmp < 0;
+            if (iEnd - i != jEnd - j)
+                return iEnd - i < jEnd - j; // 数值相同 (007 / 7): 前导零少的在前
+            i = iEnd, j = jEnd;
+            continue;
+        }
+        if (a[i] != b[j])
+            return a[i] < b[j];
+        ++i, ++j;
+    }
+    return i == a.size() && j != b.size();
+}
+
 Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directory)
     : logger(logger)
 {
@@ -30,7 +67,7 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directo
             if (file.path().extension() == ".png")
                 files.push_back(file.path());
         }
-        std::sort(files.begin(), files.end()); // frame_00 / frame-01 两种命名都能排好
+        std::sort(files.begin(), files.end(), framePathLess); // frame_00 / frame-01 都按帧号排
 
         std::vector<unsigned int> frames;
         for (const auto &file : files)
