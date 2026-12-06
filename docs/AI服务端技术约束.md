@@ -177,3 +177,14 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 - 人格仅在当前服务进程内有效，服务重启后恢复内置“灵伴”人格；本次不做持久化。
 - 与 `/shutdown` 类似，`GET/POST /persona` 仅在通过 `python -m ai_service` 启动时可用：`app.state.control_enabled` 默认 `False`，由 `__main__.py` 设为 `True`；外部 uvicorn 直接加载 `ai_service.app:app` 时返回 `503`。
 - 该接口属于 HTTP 控制面，不属于 WebSocket 消息协议；不修改通信协议 v0.1 与会话结构。人格持久化、额外鉴权等后续事项另行确认。
+
+## 2026-12-06 角色卡 persona.md 预置确认
+
+用户确认：`$BUILD$/assets/<角色>/persona.md` 作为角色卡，由 pet 在第一条用户消息前通过已确认的 `GET/POST /persona` 预置到 ai-service；不修改 WebSocket 协议 v0.1、会话结构或 platform 生命周期。
+
+- 角色卡为 UTF-8，不超过 256 KiB；整个文件作为 system prompt，情绪标记等全局输出约定写入每个 persona.md，服务不追加。
+- pet 生成合法 ASCII 标识：`id` 来自角色目录、`version` 来自 persona.md 内容；同一 id/version 不重复切换，避免普通重连清空会话。
+- 缺失 persona.md 时使用 `src/ai_service/resources/persona/default.md`；该文件只声明默认桌宠身份及必要的全局输出约定，pet 在构建期生成同源默认卡（`lingban/1`）。
+- 角色卡非法、服务不支持 `/persona`、或服务返回 `400/413/422` 时，pet 不建立对话并在气泡提示；`503/409` 或网络错误退避重试，连续失败后提示。
+- 人格仍只在服务进程内有效；服务重启后恢复 default.md，pet 重连时自动重新预置。
+- 修改 default.md 后需重新构建 pet（CMake 重新生成默认卡）；旧服务进程仍在运行时需重启服务。修改 persona.md 后需重启 pet 生效，当前不做热重载。

@@ -135,6 +135,20 @@ bool Anime::reloadConfig()
     return true;
 }
 
+bool Anime::has(const std::string &action) const
+{
+    return clips.find(action) != clips.end();
+}
+
+std::vector<std::string> Anime::actions() const
+{
+    std::vector<std::string> result;
+    result.reserve(clips.size());
+    for (const auto &[name, frames] : clips)
+        result.push_back(name);
+    return result;
+}
+
 void Anime::play(const std::string &action)
 {
     auto it = clips.find(action);
@@ -155,5 +169,4 @@ unsigned int Anime::update()
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - clipStart);
     sample = interpolation::sample(*current, frameMs, static_cast<double>(elapsed.count()), steps);
     return sample.a;
-}
-
+}

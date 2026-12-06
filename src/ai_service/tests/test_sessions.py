@@ -143,7 +143,7 @@ class SessionStoreTest(unittest.TestCase):
 
 class PersonaTest(unittest.TestCase):
     def test_load_persona(self) -> None:
-        resources = Path(__file__).resolve().parents[1] / "src" / "ai_service" / "resources"
+        resources = Path(__file__).resolve().parents[1] / "resources"
         persona = load_persona(resources)
         self.assertEqual(persona.persona_id, "lingban")
         self.assertEqual(persona.version, "1")

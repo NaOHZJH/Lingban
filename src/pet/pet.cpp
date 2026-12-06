@@ -6,9 +6,11 @@
 #include <shellapi.h>
 
 #include "include/anime.hpp"
+#include "include/behavior.hpp"
 #include "include/chat.hpp"
 #include "include/dialog.hpp"
 #include "include/graphic.hpp"
+#include "include/persona_card.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -16,6 +18,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -37,6 +40,8 @@ namespace
             walking = false;
             nextMoveAt = now + std::chrono::milliseconds(std::uniform_int_distribution<int>(4000, 12000)(rng));
         }
+
+        void stop() { walking = false; }
 
         void pick(GLFWwindow *window, int width, int height)
         {
@@ -122,6 +127,7 @@ int main()
         directory = std::filesystem::path(L"assets") / directory; // 直接运行 pet.exe 时仍按 build/assets/<角色名> 找
 
     Log logger;
+    PersonaCard persona = loadPersonaCard(directory);
     Graphic graphic("Lingban Pet", logger);
     if (graphic.getStatus() == false)
     {
@@ -132,19 +138,28 @@ int main()
     {
         return -1;
     }
+    Behavior behavior(logger, directory, anime.actions());
 
     GLFWwindow *window = graphic.getWindow();
     const int width = graphic.getWidth();
     const int height = graphic.getHeight();
-    Chat chat(logger, session); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
+    Chat chat(logger, session, std::move(persona)); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
     Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
     if (dialog.getStatus() == false)
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
     }
+    else if (behavior.hasError())
+    {
+        dialog.appendNotice(L"桌宠：（behavior.conf 有误，使用默认行为）");
+    }
     // 托盘与进程托管都在 platform; 这里只保留 Esc 作为兜底退出
     Wander wander;
     wander.rest(std::chrono::steady_clock::now()); // 启动先站几秒再开始溜达
+    auto lastInteraction = std::chrono::steady_clock::now();
+    Chat::State lastChatState = chat.state();
+    bool lastDialogVisible = dialog.visible();
+    bool lastDragging = false;
     auto nextConfigCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     bool dragging = false;
     double lastX = 0, lastY = 0;
@@ -171,6 +186,14 @@ int main()
                 logger.warning("Pet", "Config reload failed; keeping previous");
                 if (dialog.getStatus())
                     dialog.appendNotice(L"桌宠：（配置有误，继续使用上一份）");
+            }
+            if (behavior.poll() && behavior.hasError())
+            {
+                logger.warning("Pet", "behavior.conf reload failed; keeping previous");
+                if (dialog.getStatus())
+                    dialog.appendNotice(behavior.active()
+                        ? L"桌宠：（behavior.conf 有误，继续使用上一份行为）"
+                        : L"桌宠：（behavior.conf 有误，使用默认行为）");
             }
         }
 
@@ -234,10 +257,10 @@ int main()
             lastX = screenX, lastY = screenY;
         }
 
-        if (dragging == false && dialog.hovered()) // 鼠标停在桌宠或气泡上: 原地待机
+        const bool hovered = dialog.hovered();
+        if (dragging == false && hovered) // 鼠标停在桌宠或气泡上: 原地待机
             wander.rest(now);
 
-        bool walking = dragging == false && wander.update(window, width, height);
         dialog.follow(); // 气泡和输入框跟着桌宠走
         chat.pump([&dialog](const Chat::Event &event) {
             switch (event.type)
@@ -258,8 +281,64 @@ int main()
                 break;
             }
         });
+        std::wstring notice;
+        if (chat.takeNotice(notice) && dialog.getStatus())
+            dialog.appendNotice(L"桌宠：（" + notice + L"）");
 
-        anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
+        const Chat::State chatState = chat.state();
+        if (chatState != lastChatState)
+        {
+            lastInteraction = now;
+            lastChatState = chatState;
+        }
+        const bool dialogVisible = dialog.visible();
+        if (dialogVisible != lastDialogVisible)
+        {
+            lastInteraction = now;
+            lastDialogVisible = dialogVisible;
+        }
+        if (dragging != lastDragging)
+        {
+            lastInteraction = now;
+            lastDragging = dragging;
+        }
+
+        bool walking = false;
+        std::string animation;
+        if (behavior.active())
+        {
+            BehaviorContext context;
+            context.dragging = dragging;
+            context.dialogVisible = dialogVisible;
+            context.dialogHovered = hovered;
+            context.chatState = chatState;
+            context.walking = wander.walking;
+            context.idle = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastInteraction);
+            const BehaviorDecision decision = behavior.tick(context);
+            if (dragging)
+            {
+                animation = "drag";
+                wander.stop();
+            }
+            else
+            {
+                const bool allowWander = decision.wander && hovered == false;
+                if (allowWander)
+                    walking = wander.update(window, width, height);
+                else
+                    wander.stop();
+                if (decision.animation.empty() == false)
+                    animation = decision.animation;
+                else
+                    animation = walking ? "walk" : "idle";
+            }
+        }
+        else
+        {
+            walking = dragging == false && wander.update(window, width, height);
+            animation = dragging ? "drag" : walking ? "walk" : "idle";
+        }
+        anime.play(animation); // 拖动 > 溜达 > 待机或 behavior.conf 指定的动作
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图
         const unsigned int frame = anime.update();
         if (frame != shownFrame || flip != shownFlip || anime.nextTexture() != shownNext || anime.mixFactor() != shownMix) // 换帧或换朝向才重绘/回读, 否则白烧 CPU

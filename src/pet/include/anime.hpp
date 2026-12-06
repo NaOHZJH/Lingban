@@ -32,9 +32,11 @@ public:
     Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directory);
     ~Anime();
     void play(const std::string &action); // 切换动作, 同一动作不重播
+    bool has(const std::string &action) const;
+    std::vector<std::string> actions() const;
     unsigned int update();                // 按时间取当前帧贴图, 没有动作时返回 0
     bool reloadConfig();                  // card.conf 变化时重读; false = 有 Error, 保留旧值
     unsigned int nextTexture() const { return sample.b; }
     float mixFactor() const { return sample.mix; }
     bool getStatus() { return status; }
-};
+};
