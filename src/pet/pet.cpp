@@ -22,6 +22,19 @@
 
 namespace
 {
+    std::string utf8FromWide(const std::wstring &text)
+    {
+        if (text.empty())
+            return {};
+        const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0,
+                                             nullptr, nullptr);
+        if (size <= 0)
+            return {};
+        std::string out(static_cast<std::size_t>(size), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
+        return out;
+    }
+
     const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久才算拖动, 单击不闪 drag 姿势
 
     // 无人操作时自己溜达: 待机几秒 -> 缓动走向随机目标 -> 再待机
@@ -117,10 +130,8 @@ int main()
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &args);
     std::filesystem::path directory = args > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(L"default");
     std::string session;
-    if (args > 2) {
-        const std::wstring value = argv[2];
-        session.assign(value.begin(), value.end());
-    }
+    if (args > 2)
+        session = utf8FromWide(argv[2]);
     LocalFree(argv);
     std::error_code error;
     if (std::filesystem::is_directory(directory, error) == false)
