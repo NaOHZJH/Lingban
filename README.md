@@ -245,6 +245,7 @@ AGENTS.md                  # 项目执行约定
 - [Python 服务骨架工作清单](docs/python-service-bootstrap.md)：骨架、配置、WebSocket 与验证记录。
 - [通信协议 v0.1](docs/communication-protocol.md)：已确认的消息类型、请求生命周期和错误语义。
 - [会话数据结构 v0.1](docs/session-data-model.md)：已确认的会话、请求状态和上下文规则。
+- [主动搭话](docs/proactive-companion.md)：本地模板触发规则与未来 v0.2 协议草案。
 - [7 天开发工作流程](docs/AI电子桌宠7天工作流程.md)：完整产品计划，客户端任务不属于 AI 服务开发范围。
 
 ## 配置与路径（2026-11-29）
@@ -292,8 +293,8 @@ ctest --preset default
 
 `build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程都挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程。
 
-- 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
-- 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
+- 托盘右键菜单：`设置`、`主动搭话`（勾选开关）、`现在说一句`（验证效果）、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
+- 设置窗口使用原生 Win32 控件，分三组：AI 服务设置（提供商、模型、API Key；选“自定义”时接口地址可直接编辑）、主动搭话（总开关 + 频率低/中/高）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象或改主动搭话设置不重启 AI 服务，并沿用原会话 ID。
 - 落盘：AI 设置写 `%LOCALAPPDATA%\DesktopPet\config.toml`（Python 服务读同一份，`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里）；桌宠选择写同目录 `platform.json`（`pet` 为当前角色目录，`pets` 为添加过的目录，只登记路径、不复制）。
 - 服务启动按顺序探测：`<platform.exe 目录>\ai_service\ai_service.exe`（打包产物）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
 - `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
@@ -327,7 +328,20 @@ frame_ms = 250     # 与 fps 二选一；同时出现时 frame_ms 优先
 - 热重载：pet 主循环约 1s 检查一次两份配置文件，成功则原子替换帧时长/插值设置；`bake` 与 `[window]` 变化需重启 pet 生效；失败保留旧配置并写日志/气泡提示。
 - 旧逐行 `@steps`/`@bake`/`动作 毫秒` 格式仍可读取，但会在日志里提示迁移到 INI。
 
-构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖，配置解析/默认合并/校验/重载由 `animation_tests` 覆盖。
+构建开关 `-DDESKTOP_PET_BUILD_PLATFORM=OFF` 可跳过；设置读写、提供商映射与素材目录扫描由 `ctest` 的 `settings_tests` 覆盖，配置解析/默认合并/校验/重载由 `animation_tests` 覆盖，主动搭话调度由 `proactive_tests` 覆盖（C++ 测试需在 Windows 构建运行）。
+
+## 主动搭话（本地模板，2026-12-06）
+
+先做不依赖 AI、不改通信协议的本地模板版，用于验证触发时机和打扰程度；协议 v0.2 的 `proactive_request` 与服务端生成留待下一步。
+
+- 触发：启动后 30–60 秒问候一次；无交互 20–40 分钟说一句；系统空闲 ≥30 分钟后用户回来时问候；单击/拖动桌宠后给一句本地反应；托盘“现在说一句”立即触发。
+- 抑制：对话框打开、正在生成回复、前台是全屏应用、系统空闲（用户离开）时不说话；用户回来才补“回归问候”。
+- 频率：默认每小时 ≤2 次、每天 ≤8 次；设置里的低/中/高对应 1/3、2/8、3/12（次/小时、次/天）。两条之间至少 30 秒。
+- 忽略退避：说完 60 秒内用户没有互动记一次忽略，后续空闲间隔按 1/2/4/8 倍退避；任意用户互动立即清零。
+- 展示：气泡显示约 10 秒后自动收起；鼠标停在桌宠或气泡上会延后收起；用户打开对话框后作为聊天记录保留。
+- 偏好落在 `%LOCALAPPDATA%\DesktopPet\platform.json` 的 `"proactive": {"enabled": true, "level": 1}`；托盘和设置窗口修改后 pet 约 1 秒内轮询生效，不重启子进程。
+- 阶段 0 的台词只在本地气泡显示，**不发送给后端、不进入会话历史**；断线时行为相同，因此天然退化为本地模板。接入 v0.2 后，服务端生成的主动回复会按约定进入会话历史。
+- `-DDESKTOP_PET_BUILD_TESTS` 下新增 `proactive_tests`（Windows `ctest`）：启动/空闲/回归/点击触发、对话/全屏/离开抑制、每小时上限、手动触发和 `platform.json` 解析。
 
 ## 平台配置保护（2026-12-05）
 

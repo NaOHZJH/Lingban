@@ -17,6 +17,8 @@ enum : int
     kModel,
     kKey,
     kBaseUrl,
+    kProactive,
+    kProactiveLevel,
     kPet,
     kAddPet,
     kSave,
@@ -25,7 +27,7 @@ enum : int
 
 // 逻辑像素布局(按 96dpi 写), 使用时乘上系统 DPI
 const int clientWidth = 420;
-const int clientHeight = 324;
+const int clientHeight = 410;
 
 std::string trim(std::string text)
 {
@@ -150,13 +152,18 @@ void SettingsWindow::buildControls()
     add(L"STATIC", L"接口地址", SS_LEFT, 26, 138, 64, 20, -1);
     add(L"EDIT", L"", WS_BORDER | ES_LEFT | ES_AUTOHSCROLL, 94, 134, 300, 24, kBaseUrl);
 
-    add(L"BUTTON", L"桌宠设置", BS_GROUPBOX, 12, 188, 396, 92, -1);
-    add(L"STATIC", L"桌宠形象", SS_LEFT, 26, 214, 64, 20, -1);
-    add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 94, 210, 300, 200, kPet);
-    add(L"BUTTON", L"添加桌宠文件夹…", BS_PUSHBUTTON, 94, 238, 150, 26, kAddPet);
+    add(L"BUTTON", L"主动搭话", BS_GROUPBOX, 12, 188, 396, 78, -1);
+    add(L"BUTTON", L"允许桌宠主动搭话", BS_AUTOCHECKBOX | WS_TABSTOP, 26, 212, 200, 20, kProactive);
+    add(L"STATIC", L"频率", SS_LEFT, 26, 240, 64, 20, -1);
+    add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 94, 236, 160, 160, kProactiveLevel);
 
-    add(L"BUTTON", L"保存", BS_PUSHBUTTON, 238, 288, 72, 26, kSave);
-    add(L"BUTTON", L"取消", BS_PUSHBUTTON, 318, 288, 72, 26, kCancel);
+    add(L"BUTTON", L"桌宠设置", BS_GROUPBOX, 12, 276, 396, 92, -1);
+    add(L"STATIC", L"桌宠形象", SS_LEFT, 26, 302, 64, 20, -1);
+    add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 94, 298, 300, 200, kPet);
+    add(L"BUTTON", L"添加桌宠文件夹…", BS_PUSHBUTTON, 94, 326, 150, 26, kAddPet);
+
+    add(L"BUTTON", L"保存", BS_PUSHBUTTON, 238, 378, 72, 26, kSave);
+    add(L"BUTTON", L"取消", BS_PUSHBUTTON, 318, 378, 72, 26, kCancel);
 }
 
 void SettingsWindow::load()
@@ -171,6 +178,14 @@ void SettingsWindow::load()
     setText(kKey, toWide(settings.apiKey));
     if (settings.baseUrl.empty() == false)
         setText(kBaseUrl, toWide(settings.baseUrl));
+
+    SendDlgItemMessageW(window, kProactive, BM_SETCHECK,
+                        settings.proactiveEnabled ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendDlgItemMessageW(window, kProactiveLevel, CB_RESETCONTENT, 0, 0);
+    SendDlgItemMessageW(window, kProactiveLevel, CB_ADDSTRING, 0, (LPARAM)L"低");
+    SendDlgItemMessageW(window, kProactiveLevel, CB_ADDSTRING, 0, (LPARAM)L"中");
+    SendDlgItemMessageW(window, kProactiveLevel, CB_ADDSTRING, 0, (LPARAM)L"高");
+    SendDlgItemMessageW(window, kProactiveLevel, CB_SETCURSEL, std::clamp(settings.proactiveLevel, 0, 2), 0);
 
     pets = petDirectories(assets, settings);
     for (const auto &pet : pets)
@@ -259,6 +274,10 @@ void SettingsWindow::save()
     const int index = (int)SendDlgItemMessageW(window, kPet, CB_GETCURSEL, 0, 0);
     if (index >= 0 && index < (int)pets.size())
         next.pet = pets[(std::size_t)index];
+    next.proactiveEnabled =
+        SendDlgItemMessageW(window, kProactive, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    const int level = (int)SendDlgItemMessageW(window, kProactiveLevel, CB_GETCURSEL, 0, 0);
+    next.proactiveLevel = std::clamp(level, 0, 2);
 
     if (next.baseUrl.empty() || next.model.empty())
     {

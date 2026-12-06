@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <algorithm>
+#include <chrono>
 #include <string>
 
 namespace
@@ -32,6 +33,8 @@ namespace
     int lastPetX = 0, lastPetY = 0; // 上次摆放时桌宠的位置, 没动就不用重摆
     bool replyOpen = false; // 当前这段桌宠回复还没写换行
     std::function<SendResult(const std::wstring &)> sendHandler; // Dialog 构造时注入的发送口
+    std::chrono::steady_clock::time_point bubbleHideAt;
+    bool bubbleAutoHide = false; // 主动搭话的气泡没有输入框时自动收起
 
     int padPx = 0;         // 内边距(物理像素)
     int lineHeightPx = 0;  // 行高(物理像素)
@@ -83,9 +86,12 @@ namespace
 
     void hideAll()
     {
+        bubbleAutoHide = false;
         ShowWindow(bubbleWindow, SW_HIDE);
         ShowWindow(inputWindow, SW_HIDE);
     }
+
+    void cancelBubbleAutoHide() { bubbleAutoHide = false; }
 
     void growBubble()
     {
@@ -164,6 +170,7 @@ namespace
         if (result != SendResult::kSent)
             return; // 校验失败的细节由 kError 事件给出, 不在这里重复提示
         showBubble();
+        cancelBubbleAutoHide();
         append(L"你：" + text);
         SetWindowTextW(inputEdit, L"");
         growInput(); // WM_SETTEXT 不一定发 EN_CHANGE, 自己把输入窗收回一行
@@ -451,6 +458,7 @@ void Dialog::toggle()
         return;
     }
 
+    cancelBubbleAutoHide(); // 用户打开对话: 气泡作为聊天记录保留
     placeInput();
     ShowWindow(inputWindow, SW_SHOW);
     SetForegroundWindow(inputWindow);
@@ -498,6 +506,7 @@ void Dialog::replyChunk(const std::wstring &text)
 {
     if (bubbleEdit == nullptr || text.empty())
         return;
+    cancelBubbleAutoHide(); // 正式回复要留在气泡里
     showBubble();
     insertText(replyOpen ? text : L"桌宠：" + text); // 首片段补说话人前缀
     replyOpen = true;
@@ -515,6 +524,44 @@ void Dialog::appendNotice(const std::wstring &text)
 {
     if (bubbleEdit == nullptr)
         return;
+    cancelBubbleAutoHide();
     notifyLine(text);
+}
+
+void Dialog::say(const std::wstring &text)
+{
+    if (bubbleEdit == nullptr || text.empty())
+        return;
+    notifyLine(L"桌宠：" + text);
+    bubbleAutoHide = true;
+    bubbleHideAt = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+}
+
+void Dialog::tick()
+{
+    if (bubbleAutoHide == false || bubbleWindow == nullptr)
+        return;
+    if (inputWindow != nullptr && IsWindowVisible(inputWindow))
+    {
+        bubbleAutoHide = false; // 用户开始聊天, 不再自动收起
+        return;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (hovered()) // 鼠标停在桌宠或气泡上: 等用户离开再收
+    {
+        bubbleHideAt = now + std::chrono::seconds(2);
+        return;
+    }
+    if (now < bubbleHideAt)
+        return;
+
+    bubbleAutoHide = false;
+    ShowWindow(bubbleWindow, SW_HIDE);
+}
+
+bool Dialog::isOpen()
+{
+    return inputWindow != nullptr && IsWindowVisible(inputWindow) != FALSE;
 }
 

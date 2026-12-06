@@ -1,6 +1,7 @@
 #include "include/graphic.hpp"
 #include <glad/glad.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -22,10 +23,12 @@ namespace
     Log *errorLog = nullptr;
 
     UINT shutdownMessage = 0;
+    UINT proactiveNowMessage = 0;
     WNDPROC windowProcOld = nullptr;
     GLFWwindow *shutdownWindow = nullptr;
+    std::atomic<bool> proactiveNowRequested{false};
 
-    // 宿主(platform)用注册消息请求退出: 让主循环走正常收尾, 收敛到 Esc 同一条路径
+    // 宿主(platform)用注册消息请求退出或“现在说一句”: 主循环随后自然处理
     LRESULT CALLBACK petWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     {
         if (msg != 0 && msg == shutdownMessage)
@@ -33,6 +36,11 @@ namespace
             if (errorLog != nullptr)
                 errorLog->info("Graphic", "Shutdown requested by host");
             glfwSetWindowShouldClose(shutdownWindow, GLFW_TRUE);
+            return 0;
+        }
+        if (msg != 0 && msg == proactiveNowMessage)
+        {
+            proactiveNowRequested.store(true, std::memory_order_relaxed);
             return 0;
         }
         return CallWindowProcW(windowProcOld, hwnd, msg, wparam, lparam); // 链回 GLFW 的窗口过程
@@ -161,10 +169,11 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     ShowWindow(hwnd, SW_HIDE); // 夹一次隐藏/显示, 让 shell 立刻重算任务栏按钮
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (exStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    // 宿主关闭请求走注册消息: 子类化窗口过程, 收到后让主循环自然收尾
+    // 宿主关闭/主动搭话请求走注册消息: 子类化窗口过程, 收到后让主循环自然处理
     shutdownMessage = RegisterWindowMessageW(kShutdownMessage);
+    proactiveNowMessage = RegisterWindowMessageW(kProactiveNowMessage);
     shutdownWindow = window;
-    if (shutdownMessage != 0)
+    if (shutdownMessage != 0 || proactiveNowMessage != 0)
         windowProcOld = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)petWindowProc);
     glfwMakeContextCurrent(window);
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
@@ -418,4 +427,9 @@ unsigned int Graphic::blendTexture(unsigned int a, unsigned int b, float mix)
         return a;
     }
     return texture;
+}
+
+bool takeProactiveNowRequest()
+{
+    return proactiveNowRequested.exchange(false, std::memory_order_relaxed);
 }

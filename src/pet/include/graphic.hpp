@@ -44,3 +44,6 @@ public:
     int getHeight() const { return height; }
     bool getStatus() { return status; }
 };
+
+// 宿主 (platform) 通过注册消息请求“现在说一句”; 主循环取走后自动清除。
+bool takeProactiveNowRequest();

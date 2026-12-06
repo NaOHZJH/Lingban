@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -35,8 +36,16 @@ void writeFile(const std::filesystem::path& path, const std::string& text)
 
 void replaceFile(const std::filesystem::path& from, const std::filesystem::path& to)
 {
-    if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot replace settings");
+    // pet 每秒轮询 platform.json; 短暂的共享冲突重试几次, 不把一次保存直接顶失败。
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return;
+        const DWORD error = GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED)
+            break;
+        Sleep(20);
+    }
+    throw std::runtime_error("Cannot replace settings");
 }
 
 struct SettingsLock
@@ -111,6 +120,14 @@ void readState(const std::filesystem::path &file, Settings &settings)
             for (const auto &item : state["pets"])
                 if (item.is_string())
                     settings.pets.push_back(toWide(item.get<std::string>()));
+        if (state.contains("proactive") && state["proactive"].is_object())
+        {
+            const auto &proactive = state["proactive"];
+            if (proactive.contains("enabled") && proactive["enabled"].is_boolean())
+                settings.proactiveEnabled = proactive["enabled"].get<bool>();
+            if (proactive.contains("level") && proactive["level"].is_number_integer())
+                settings.proactiveLevel = std::clamp(proactive["level"].get<int>(), 0, 2);
+        }
     }
     catch (const nlohmann::json::exception &)
     {
@@ -205,6 +222,8 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
         state["pet"] = toUtf8(settings.pet.wstring());
         state["pets"] = nlohmann::json::array();
         for (const auto& pet : settings.pets) state["pets"].push_back(toUtf8(pet.wstring()));
+        state["proactive"] = {{"enabled", settings.proactiveEnabled},
+                              {"level", std::clamp(settings.proactiveLevel, 0, 2)}};
         const auto stateText = state.dump(2) + "\n";
         const auto configStage = paths.root / L"config.staged";
         const auto stateStage = paths.root / L"state.staged";
@@ -233,6 +252,33 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
         return true;
     } catch (...) {
         error = L"保存失败：文件被占用、权限不足、配置无效或已被其他程序修改。请重新打开设置；若存在 settings.pending，保留备份以便下次启动恢复。";
+        return false;
+    }
+}
+
+bool saveState(const SettingsPaths &paths, const Settings &settings, std::wstring &error)
+{
+    error.clear();
+    try {
+        SettingsLock lock(paths);
+        recover(paths); // 上次完整保存中断时先恢复, 避免用旧状态覆盖
+        nlohmann::json state = nlohmann::json::object();
+        std::ifstream input(paths.state, std::ios::binary);
+        if (input.is_open()) {
+            state = nlohmann::json::parse(input, nullptr, false);
+            if (!state.is_object()) state = nlohmann::json::object();
+        }
+        state["pet"] = toUtf8(settings.pet.wstring());
+        state["pets"] = nlohmann::json::array();
+        for (const auto& pet : settings.pets) state["pets"].push_back(toUtf8(pet.wstring()));
+        state["proactive"] = {{"enabled", settings.proactiveEnabled},
+                              {"level", std::clamp(settings.proactiveLevel, 0, 2)}};
+        const auto stage = paths.root / L"state.staged";
+        writeFile(stage, state.dump(2) + "\n");
+        replaceFile(stage, paths.state);
+        return true;
+    } catch (...) {
+        error = L"保存主动搭话设置失败：文件被占用、权限不足或配置正在恢复。请稍后重试。";
         return false;
     }
 }

@@ -126,6 +126,11 @@ bool Chat::connected() const
     return controller != nullptr && controller->connected();
 }
 
+bool Chat::busy() const
+{
+    return controller != nullptr && controller->has_active_request();
+}
+
 void Chat::pump(const Handler &handler)
 {
     adopt();

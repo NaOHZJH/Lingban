@@ -48,6 +48,7 @@ class Chat
     SendResult send(const std::wstring &text);
     void pump(const Handler &handler); // 主线程每帧调用, 不阻塞
     bool connected() const;
+    bool busy() const; // 当前有在途生成请求
 
   private:
     void startScan();

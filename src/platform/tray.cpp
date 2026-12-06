@@ -15,12 +15,17 @@ namespace
     const UINT TRAY_CALLBACK = WM_APP + 1;
     const int SETTINGS_ID = 1;
     const int EXIT_ID = 2;
+    const int PROACTIVE_ID = 3;
+    const int SPEAK_ID = 4;
     const int trayId = 1001;
 
     HWND trayWindow = nullptr;
     NOTIFYICONDATAW icon{};
     std::function<void()> showSettings;
     std::function<void()> quit; // 置位, 由 platform 的消息循环收尾
+    std::function<bool()> proactiveEnabled;
+    std::function<void(bool)> toggleProactive;
+    std::function<void()> speakNow;
 
     void showMenu(HWND hwnd)
     {
@@ -31,6 +36,13 @@ namespace
         if (menu == nullptr)
             return;
         AppendMenuW(menu, MF_STRING, SETTINGS_ID, L"设置");
+        if (toggleProactive)
+        {
+            const bool enabled = proactiveEnabled ? proactiveEnabled() : true;
+            AppendMenuW(menu, MF_STRING | (enabled ? MF_CHECKED : 0), PROACTIVE_ID, L"主动搭话");
+        }
+        if (speakNow)
+            AppendMenuW(menu, MF_STRING, SPEAK_ID, L"现在说一句");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, EXIT_ID, L"退出");
         SetForegroundWindow(hwnd); // 不先抢前台, 点菜单外面时收不起来
@@ -40,6 +52,10 @@ namespace
         PostMessageW(hwnd, WM_NULL, 0, 0); // 同上, 见 TrackPopupMenu 文档
         if (command == SETTINGS_ID && showSettings)
             showSettings();
+        else if (command == PROACTIVE_ID && toggleProactive)
+            toggleProactive(proactiveEnabled ? !proactiveEnabled() : false);
+        else if (command == SPEAK_ID && speakNow)
+            speakNow();
         else if (command == EXIT_ID && quit)
             quit();
     }
@@ -55,10 +71,15 @@ namespace
     }
 } // namespace
 
-Tray::Tray(Log &logger, std::function<void()> onSettings, std::function<void()> onExit)
+Tray::Tray(Log &logger, std::function<void()> onSettings, std::function<void()> onExit,
+           std::function<bool()> onProactiveQuery, std::function<void(bool)> onProactiveToggle,
+           std::function<void()> onSpeakNow)
 {
     showSettings = std::move(onSettings);
     quit = std::move(onExit);
+    proactiveEnabled = std::move(onProactiveQuery);
+    toggleProactive = std::move(onProactiveToggle);
+    speakNow = std::move(onSpeakNow);
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
     WNDCLASSEXW cls{};
@@ -97,6 +118,9 @@ Tray::~Tray()
 {
     showSettings = nullptr;
     quit = nullptr;
+    proactiveEnabled = nullptr;
+    toggleProactive = nullptr;
+    speakNow = nullptr;
     if (trayWindow == nullptr)
         return;
     Shell_NotifyIconW(NIM_DELETE, &icon);

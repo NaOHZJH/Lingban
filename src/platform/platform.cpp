@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include "host_message.hpp"
 #include "include/process.hpp"
 #include "include/service.hpp"
 #include "include/settings.hpp"
@@ -77,7 +78,27 @@ int main()
             startPet();
     });
 
-    Tray tray(logger, [&] { window.open(); }, [&] { quit = true; });
+    // 托盘切换主动搭话: 只改客户端偏好, pet 约 1s 内轮询到, 不需要重启
+    const auto setProactive = [&](bool enabled) {
+        if (settings.proactiveEnabled == enabled)
+            return;
+        Settings next = settings;
+        next.proactiveEnabled = enabled;
+        std::wstring error;
+        if (saveState(paths, next, error))
+        {
+            settings = next;
+            logger.info("Platform", enabled ? "Proactive chat enabled" : "Proactive chat disabled");
+        }
+        else
+        {
+            logger.warning("Platform", "Failed to save proactive setting");
+        }
+    };
+
+    Tray tray(logger, [&] { window.open(); }, [&] { quit = true; },
+              [&] { return settings.proactiveEnabled; }, setProactive,
+              [&] { postToWindows(pet.processId(), RegisterWindowMessageW(kProactiveNowMessage)); });
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
 

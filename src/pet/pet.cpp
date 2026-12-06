@@ -9,6 +9,8 @@
 #include "include/chat.hpp"
 #include "include/dialog.hpp"
 #include "include/graphic.hpp"
+#include "include/proactive.hpp"
+#include "include/user_paths.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,6 +22,49 @@
 namespace
 {
     const std::chrono::milliseconds DRAG_HOLD{20}; // 按住这么久才算拖动, 单击不闪 drag 姿势
+
+    // 距最后一次键鼠输入多久(秒)。DWORD 回绕后相减仍然成立。
+    double systemIdleSeconds()
+    {
+        LASTINPUTINFO info{};
+        info.cbSize = sizeof(info);
+        if (GetLastInputInfo(&info) == FALSE)
+            return 0.0;
+        return (GetTickCount() - info.dwTime) / 1000.0;
+    }
+
+    // 前台窗口完整盖住所在显示器时视为全屏应用; 桌面和任务栏不算。
+    bool fullscreenAppActive()
+    {
+        const HWND foreground = GetForegroundWindow();
+        if (foreground == nullptr || IsWindowVisible(foreground) == FALSE || IsIconic(foreground))
+            return false;
+
+        unsigned long pid = 0;
+        GetWindowThreadProcessId(foreground, &pid);
+        if (pid == GetCurrentProcessId())
+            return false;
+
+        wchar_t cls[64] = L"";
+        GetClassNameW(foreground, cls, 64);
+        if (lstrcmpW(cls, L"Progman") == 0 || lstrcmpW(cls, L"WorkerW") == 0 ||
+            lstrcmpW(cls, L"Shell_TrayWnd") == 0)
+            return false;
+
+        RECT rect{};
+        if (GetWindowRect(foreground, &rect) == FALSE)
+            return false;
+        const HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(monitor, &info) == FALSE)
+            return false;
+
+        const RECT &area = info.rcMonitor;
+        constexpr int tolerance = 2;
+        return rect.left <= area.left + tolerance && rect.top <= area.top + tolerance &&
+               rect.right >= area.right - tolerance && rect.bottom >= area.bottom - tolerance;
+    }
 
     // 无人操作时自己溜达: 待机几秒 -> 缓动走向随机目标 -> 再待机
     struct Wander
@@ -137,7 +182,30 @@ int main()
     const int width = graphic.getWidth();
     const int height = graphic.getHeight();
     Chat chat(logger, session); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
-    Dialog dialog(window, logger, [&chat](const std::wstring &text) { return chat.send(text); });
+    Proactive proactive(logger); // 本地模板阶段: 只决定何时说、说哪句
+    std::filesystem::path stateFile;
+    try
+    {
+        stateFile = userDataRoot() / L"platform.json";
+    }
+    catch (...)
+    {
+        logger.warning("Pet", "User data directory unavailable; proactive chat uses defaults");
+    }
+    std::filesystem::file_time_type stateStamp{};
+    if (stateFile.empty() == false)
+    {
+        std::error_code stampError;
+        stateStamp = std::filesystem::last_write_time(stateFile, stampError);
+        if (stampError)
+            stateStamp = std::filesystem::file_time_type{};
+        proactive.configure(loadProactivePrefs(stateFile), std::chrono::steady_clock::now());
+    }
+
+    Dialog dialog(window, logger, [&chat, &proactive](const std::wstring &text) {
+        proactive.userInteracted(std::chrono::steady_clock::now());
+        return chat.send(text);
+    });
     if (dialog.getStatus() == false)
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
@@ -156,6 +224,7 @@ int main()
     double pressX = 0, pressY = 0;
     auto pressStart = std::chrono::steady_clock::time_point{};
     auto lastClick = std::chrono::steady_clock::time_point{};
+    auto pendingTouch = std::chrono::steady_clock::time_point{}; // 单击后等一下, 避免和双击撞车
     while (graphic.shouldClose() == false)
     {
         auto now = std::chrono::steady_clock::now();
@@ -171,6 +240,16 @@ int main()
                 logger.warning("Pet", "Config reload failed; keeping previous");
                 if (dialog.getStatus())
                     dialog.appendNotice(L"桌宠：（配置有误，继续使用上一份）");
+            }
+            if (stateFile.empty() == false) // 托盘/设置窗口对主动搭话的开关大约 1s 内生效
+            {
+                std::error_code stampError;
+                const auto stamp = std::filesystem::last_write_time(stateFile, stampError);
+                if (!stampError && stamp != stateStamp)
+                {
+                    stateStamp = stamp;
+                    proactive.configure(loadProactivePrefs(stateFile), now);
+                }
             }
         }
 
@@ -197,21 +276,31 @@ int main()
             {
                 if (std::chrono::duration<double>(now - lastClick).count() < 0.4)
                 {
+                    pendingTouch = {};
                     dialog.toggle();
+                    proactive.userInteracted(now);
                     lastClick = {}; // 这次双击已用掉, 三击不会再触发一次
                 }
                 else
                 {
                     lastClick = now;
+                    pendingTouch = now; // 等过了双击窗口再算一次单击
                 }
             }
         }
         downBefore = down;
+        if (pendingTouch != std::chrono::steady_clock::time_point{} &&
+            now - pendingTouch > std::chrono::milliseconds(450))
+        {
+            proactive.userTouched(now);
+            pendingTouch = {};
+        }
 
         // 按住够 DRAG_HOLD 才开始拖动: 起拖时以当前光标为基准, 不补这段时间里挪过的位移
         if (dragging == false && down && now - pressStart >= DRAG_HOLD)
         {
             dragging = true;
+            pendingTouch = {};
             wander.walking = false; // 拖动打断溜达
             lastX = screenX, lastY = screenY;
         }
@@ -220,7 +309,10 @@ int main()
         if (down == false)
         {
             if (dragging)
+            {
                 wander.rest(now); // 松手后从当前位置重新排下一次溜达
+                proactive.userTouched(now); // 放下后给一句本地反应
+            }
             dragging = false;
         }
         else if (dragging)
@@ -258,6 +350,18 @@ int main()
                 break;
             }
         });
+
+        if (takeProactiveNowRequest()) // 托盘“现在说一句”
+            proactive.requestManual(now);
+
+        ProactiveSignals signals;
+        signals.dialogOpen = dialog.isOpen() || dragging || down;
+        signals.chatBusy = chat.busy();
+        signals.fullscreen = fullscreenAppActive();
+        signals.systemIdleSeconds = systemIdleSeconds();
+        if (const auto line = proactive.tick(now, signals))
+            dialog.say(*line);
+        dialog.tick(); // 主动搭话的气泡在空闲约 10s 后自动收起
 
         anime.play(dragging ? "drag" : walking ? "walk" : "idle"); // 拖动 > 溜达 > 待机
         const bool flip = walking && wander.faceLeft; // 只有走路才转向; 拖动和待机按素材原图

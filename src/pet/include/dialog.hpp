@@ -21,6 +21,9 @@ public:
     void replyChunk(const std::wstring &text);   // 流式回复片段, 不加换行
     void replyEnd();                             // 一段回复结束, 补换行
     void appendNotice(const std::wstring &text); // 本地提示行, 比如连接断开
+    void say(const std::wstring &text);          // 主动搭话: 气泡显示, 空闲时自动收起
+    void tick();                                 // 主循环每帧调用, 处理气泡自动收起
+    bool isOpen();                               // 输入框是否显示
     bool getStatus() { return ready; }
 };
 

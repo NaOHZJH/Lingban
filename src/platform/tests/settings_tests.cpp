@@ -46,6 +46,8 @@ int main(int argc, char** argv)
     settings.logLevel = "DEBUG";
     settings.pet = pet;
     settings.pets = {pet};
+    settings.proactiveEnabled = false;
+    settings.proactiveLevel = 2;
     std::wstring error;
     check(save(paths, settings, error));
 
@@ -56,6 +58,19 @@ int main(int argc, char** argv)
     check(back.logLevel == "DEBUG");
     check(back.pet == pet);
     check(back.pets.size() == 1 && back.pets[0] == pet);
+    check(back.proactiveEnabled == false && back.proactiveLevel == 2);
+
+    // 托盘开关只写 platform.json, 不改 config.toml
+    {
+        auto viaState = load(paths);
+        const auto configBefore = viaState.configSnapshot;
+        viaState.proactiveEnabled = true;
+        viaState.proactiveLevel = 0;
+        check(saveState(paths, viaState, error));
+        const auto stateBack = load(paths);
+        check(stateBack.configSnapshot == configBefore);
+        check(stateBack.proactiveEnabled && stateBack.proactiveLevel == 0);
+    }
 
     // 目录扫描: appearance/<动作> 里有 png 才算素材, 已登记目录排在后面
     const path assets = root / L"assets";
@@ -93,6 +108,9 @@ int main(int argc, char** argv)
     check(!serviceSettingsChanged(saved, saved));
     auto petOnly = saved; petOnly.pet = root / "other";
     check(!serviceSettingsChanged(saved, petOnly));
+    auto proactiveOnly = saved; proactiveOnly.proactiveEnabled = !saved.proactiveEnabled;
+    proactiveOnly.proactiveLevel = (saved.proactiveLevel + 1) % 3;
+    check(!serviceSettingsChanged(saved, proactiveOnly));
     check(!save(paths, original, error)); // stale editor must not overwrite current settings
     const auto beforeFailure = load(paths);
     HANDLE locked = CreateFileW(paths.state.c_str(), GENERIC_READ, FILE_SHARE_READ,

@@ -25,6 +25,8 @@ struct Settings
     std::string logLevel = "INFO";
     std::filesystem::path pet;               // 当前素材目录(绝对路径)
     std::vector<std::filesystem::path> pets; // 用户添加过的目录
+    bool proactiveEnabled = true;            // 主动搭话总开关
+    int proactiveLevel = 1;                  // 0 低 / 1 中 / 2 高
 
     std::string configSnapshot;
     std::string stateSnapshot;
@@ -43,6 +45,8 @@ struct SettingsPaths
 SettingsPaths resolvePaths();
 Settings load(const SettingsPaths &paths);
 bool save(const SettingsPaths &paths, const Settings &settings, std::wstring &error);
+// 只写 platform.json (桌宠选择与主动搭话偏好), 不碰 config.toml。
+bool saveState(const SettingsPaths &paths, const Settings &settings, std::wstring &error);
 
 // 素材目录的判据: appearance/<动作> 里至少有一张 png, 与 Anime 的读取规则一致
 bool isPetDirectory(const std::filesystem::path &directory);

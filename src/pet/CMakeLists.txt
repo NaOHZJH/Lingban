@@ -32,10 +32,13 @@ add_library(desktop_pet_pet_core STATIC
             config_ini.cpp
             dialog.cpp
             graphic.cpp
-            interpolation.cpp)
+            interpolation.cpp
+            proactive.cpp)
 target_include_directories(desktop_pet_pet_core
                            PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                   "${CMAKE_SOURCE_DIR}/third_party/stb/include")
+# proactive.cpp 读取 platform.json 需要随仓库分发的 nlohmann/json 单头文件
+target_include_directories(desktop_pet_pet_core PRIVATE "${CMAKE_SOURCE_DIR}/third_party")
 target_compile_features(desktop_pet_pet_core PUBLIC cxx_std_20)
 if(MSVC)
   # 源码里有 UTF-8 中文常量；限制在 C++ 免得传给汇编
@@ -68,4 +71,8 @@ if(DESKTOP_PET_BUILD_TESTS)
   add_executable(animation_tests tests/animation_tests.cpp)
   target_link_libraries(animation_tests PRIVATE desktop_pet_pet_core)
   add_test(NAME animation_tests COMMAND animation_tests)
+
+  add_executable(proactive_tests tests/proactive_tests.cpp)
+  target_link_libraries(proactive_tests PRIVATE desktop_pet_pet_core)
+  add_test(NAME proactive_tests COMMAND proactive_tests)
 endif()
