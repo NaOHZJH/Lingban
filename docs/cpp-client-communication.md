@@ -75,7 +75,7 @@ src/pet/
   CMakeLists.txt                                 # 宿主目标，链接 desktop_pet::client_network
   chat.cpp / include/chat.hpp                    # 端口扫描、事件泵、断线重扫
   pet.cpp                                        # GLFW 主循环
-  tools/chat_check.cpp                           # 无窗口自检，不进安装包
+  tools/chat_check.cpp                           # 无窗口自检，仅 Debug 构建，不进安装包
 ```
 
 网络层测试采用与仓库 mock 后端的集成脚本，不额外引入 C++ 测试框架；控制器和事件队列使用无第三方依赖的断言测试程序。
@@ -278,11 +278,11 @@ C++ 侧以 `src/ai_service/protocol/models.py` 为唯一对齐基准：
 ## 当前状态与待验证项
 
 - 已落盘：客户端 CMake 工程、协议编解码、BackendClient、ConversationController、EventQueue、调试 CLI、控制器/队列测试、mock 后端联调脚本与构建说明。
-- pet 宿主已接入（2026-12-02）：`src/pet/CMakeLists.txt` 让 pet 链接 `desktop_pet::client_network`，气泡输入、流式输出、后台端口扫描（`127.0.0.1:8000-8010`，以 WebSocket 握手成功为准）与断线重扫；重连沿用原 `session_id`。构建为 CMake + Ninja + clang，`build/chat_check.exe` 为无窗口自检程序。
+- pet 宿主已接入（2026-12-02）：`src/pet/CMakeLists.txt` 让 pet 链接 `desktop_pet::client_network`，气泡输入、流式输出、后台端口扫描（`127.0.0.1:8000-8010`，以 WebSocket 握手成功为准）与断线重扫；重连沿用原 `session_id`。构建为 CMake + Ninja + clang，`build/chat_check.exe` 为仅 Debug 构建生成的无窗口自检程序。
 - 已验证（pet 侧，mock 后端）：两轮连续对话、后端晚于客户端启动、回复中断线提示与重连后继续收发；连接扫描与重连曾因关闭端口在本机需约 2s 才回绝而失效，现改为并发 TCP 探测 + 仅对监听端口做握手。
 - 本版不支持重启连接或多代连接：断线后需宿主显式重建 `BackendClient` 与 `ConversationController`，没有自动重放或自动恢复（pet 已按此重建）。
-- 已验证：Windows MSVC 19.44 / CMake 3.31 Debug 构建，CTest 3 组通过；clang 23 + Ninja + CMake 4.4 的 `--preset default` Debug 构建（含 pet 与自检程序）通过，CTest 3 组通过；MinGW GCC 15.2（w64devkit）的 `--preset gcc` 编译通过，自检程序可启动；WinHTTP 网络层已用本地 WebSocket 服务端验证握手、收发、关闭与连接拒绝。
-- 待验证：`--preset msvc`（需 VS 开发者命令行）、Release 构建、与仓库 Python 后端的完整 mock 联调（需先创建 venv 安装 fastapi/uvicorn）、真实模型联调，以及真实网络中的握手/关闭超时、队列洪泛和断线重建。
+- 已验证：Windows MSVC 19.44 / CMake 3.31 Debug 构建，CTest 3 组通过；clang 23 + Ninja + CMake 4.4 的 `--preset debug` Debug 构建（含 pet 与自检程序）通过，CTest 3 组通过；MinGW GCC 15.2（w64devkit）的 `--preset gcc` 编译通过，自检程序可启动；WinHTTP 网络层已用本地 WebSocket 服务端验证握手、收发、关闭与连接拒绝。
+- 待验证：`--preset msvc`（需 VS 开发者命令行）、Visual Studio 多配置生成器（本机未安装）、与仓库 Python 后端的完整 mock 联调（需先创建 venv 安装 fastapi/uvicorn）、真实模型联调，以及真实网络中的握手/关闭超时、队列洪泛和断线重建。
 - 未实现且不在本轮范围：后端进程管理、鉴权、端口发现、GLFW 窗口与渲染、打包与安装环境验收。
 - 本节记录已执行结果；前文未覆盖的验收用例仍待执行，不因源码落盘而视为通过。
 

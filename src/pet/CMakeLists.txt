@@ -58,14 +58,19 @@ desktop_pet_gui_app(desktop_pet_pet) # 无控制台窗口
 set_target_properties(desktop_pet_pet PROPERTIES OUTPUT_NAME pet
                      RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
 
-# 无窗口自检：扫描、收发、断线重连，需要先起 python -m ai_service --mock
-add_executable(desktop_pet_chat_check tools/chat_check.cpp)
-target_link_libraries(desktop_pet_chat_check PRIVATE desktop_pet_pet_core)
-set_target_properties(desktop_pet_chat_check PROPERTIES OUTPUT_NAME chat_check
-                     RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
+# 无窗口自检只在 Debug（或 VS 多配置的 Debug）生成；扫描、收发、断线重连需先起 mock 后端。
+if(DESKTOP_PET_DEBUG_TARGETS)
+  add_executable(desktop_pet_chat_check tools/chat_check.cpp)
+  target_link_libraries(desktop_pet_chat_check PRIVATE desktop_pet_pet_core)
+  set_target_properties(desktop_pet_chat_check PROPERTIES OUTPUT_NAME chat_check
+                       RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
+  desktop_pet_exclude_non_debug_configs(desktop_pet_chat_check)
+endif()
 
-if(DESKTOP_PET_BUILD_TESTS)
+if(DESKTOP_PET_TESTS_ENABLED)
   add_executable(animation_tests tests/animation_tests.cpp)
   target_link_libraries(animation_tests PRIVATE desktop_pet_pet_core)
+  desktop_pet_exclude_non_debug_configs(animation_tests)
   add_test(NAME animation_tests COMMAND animation_tests)
+  set_tests_properties(animation_tests PROPERTIES CONFIGURATIONS Debug)
 endif()

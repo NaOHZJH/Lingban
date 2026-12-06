@@ -281,12 +281,16 @@ AGENTS.md                  # 项目执行约定
 `src/pet` 已接入（2026-12-02）：顶层 CMake 工程同时构建客户端通信库与桌宠宿主；pet 链接 `desktop_pet::client_network`，不再单独编译通信源码。构建系统为 CMake + Ninja，编译器按 **Clang > MSVC(cl) > MinGW GCC** 自动选择（显式 `-DCMAKE_C_COMPILER/-DCMAKE_CXX_COMPILER` 或 `CC`/`CXX` 环境变量优先）。双击桌宠后在气泡输入，回复以流式片段写入气泡；连接由客户端后台扫描 `127.0.0.1:8000-8010` 自动发现（判据是 WebSocket 握手成功），后端晚启动或重启后会重新扫描，并按原 `session_id` 续接内存历史。
 
 ```powershell
-cmake --preset default        # Debug；另有 release / clang / msvc / gcc，见 CMakePresets.json
+cmake --preset default        # Release；默认构建
 cmake --build --preset default
-ctest --preset default
+
+# 测试与自检只在 Debug 生成
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
 ```
 
-产物为 `build/pet.exe`、`build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）与统一入口 `build/platform.exe`。素材在 `build/assets/<角色名>/`（`card.conf` + `appearance/<动作>/*.png`），经 `platform.exe` 启动时按角色目录绝对路径传给桌宠，不再依赖启动目录。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。
+Release 产物为 `build/pet.exe` 与统一入口 `build/platform.exe`；Debug 构建额外生成测试可执行文件与 `build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）。素材在 `build/assets/<角色名>/`（`card.conf` + `appearance/<动作>/*.png`），经 `platform.exe` 启动时按角色目录绝对路径传给桌宠，不再依赖启动目录。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。使用 Visual Studio 多配置生成器时，测试目标存在于工程中，但被排除出 Release 的默认解决方案构建，请用 `ctest -C Debug` 运行。
 
 ## 统一入口 platform（2026-12-03）
 

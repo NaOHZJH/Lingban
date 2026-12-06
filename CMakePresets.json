@@ -8,9 +8,17 @@
   "configurePresets": [
     {
       "name": "default",
-      "displayName": "Debug（Ninja，编译器 Clang > MSVC > MinGW GCC）",
+      "displayName": "Release（Ninja，编译器 Clang > MSVC > MinGW GCC）",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "debug",
+      "inherits": "default",
+      "displayName": "Debug（Ninja，编译器 Clang > MSVC > MinGW GCC）",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
@@ -25,7 +33,7 @@
     },
     {
       "name": "clang",
-      "inherits": "default",
+      "inherits": "debug",
       "displayName": "Debug，强制 Clang",
       "binaryDir": "${sourceDir}/out/clang",
       "cacheVariables": {
@@ -35,7 +43,7 @@
     },
     {
       "name": "msvc",
-      "inherits": "default",
+      "inherits": "debug",
       "displayName": "Debug，强制 MSVC（需在 VS 开发者命令行里运行）",
       "binaryDir": "${sourceDir}/out/msvc",
       "cacheVariables": {
@@ -45,7 +53,7 @@
     },
     {
       "name": "gcc",
-      "inherits": "default",
+      "inherits": "debug",
       "displayName": "Debug，强制 MinGW GCC",
       "binaryDir": "${sourceDir}/out/gcc",
       "cacheVariables": {
@@ -58,6 +66,10 @@
     {
       "name": "default",
       "configurePreset": "default"
+    },
+    {
+      "name": "debug",
+      "configurePreset": "debug"
     },
     {
       "name": "release",
@@ -78,8 +90,8 @@
   ],
   "testPresets": [
     {
-      "name": "default",
-      "configurePreset": "default",
+      "name": "debug",
+      "configurePreset": "debug",
       "output": {
         "outputOnFailure": true
       }

@@ -48,9 +48,13 @@ src/client/
 顶层 `CMakeLists.txt` 同时构建客户端库/CLI/测试与桌宠宿主（`src/pet`）。宿主产物固定输出到 `build/`，与 `build/assets/` 同级：
 
 ```powershell
-cmake --preset default        # 预设见根目录 CMakePresets.json：default/release/clang/msvc/gcc
+cmake --preset default        # 预设见根目录 CMakePresets.json：default(Release)/debug/release/clang/msvc/gcc
 cmake --build --preset default
-ctest --preset default
+
+# 测试只在 Debug 生成
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
 ```
 
 只要客户端、不编 GLFW 与桌宠：

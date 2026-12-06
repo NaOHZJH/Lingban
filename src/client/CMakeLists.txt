@@ -4,10 +4,45 @@ project(desktop_pet_client VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# 顶层工程已定义该选项并调用 enable_testing(); 单独配置 src/client 时自行补上
+# 顶层工程已定义测试变量并调用 enable_testing(); 单独配置 src/client 时自行计算。
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  option(DESKTOP_PET_BUILD_TESTS "Build C++ client tests" ON)
+  option(DESKTOP_PET_BUILD_TESTS "Build C++ client tests (Debug only)" ON)
+  string(TOLOWER "${CMAKE_BUILD_TYPE}" DESKTOP_PET_BUILD_TYPE_LOWER)
+  set(DESKTOP_PET_DEBUG_TARGETS OFF)
+  if(CMAKE_CONFIGURATION_TYPES)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+      set(DESKTOP_PET_DEBUG_TARGETS ON)
+    else()
+      message(STATUS "Multi-config generator is not Visual Studio; tests disabled")
+    endif()
+  elseif(DESKTOP_PET_BUILD_TYPE_LOWER STREQUAL "debug")
+    set(DESKTOP_PET_DEBUG_TARGETS ON)
+  endif()
+
+  set(DESKTOP_PET_TESTS_ENABLED OFF)
+  if(DESKTOP_PET_BUILD_TESTS AND DESKTOP_PET_DEBUG_TARGETS)
+    set(DESKTOP_PET_TESTS_ENABLED ON)
+  elseif(DESKTOP_PET_BUILD_TESTS)
+    message(STATUS "Tests are only built in Debug; skipping test targets")
+  endif()
+  # 始终生成测试元数据，避免共享 build/ 时残留上一次 Debug 的 CTest 条目。
   enable_testing()
+endif()
+
+# 单独配置时顶层函数不存在，补一份相同的 VS 多配置排除逻辑。
+if(NOT COMMAND desktop_pet_exclude_non_debug_configs)
+  function(desktop_pet_exclude_non_debug_configs target)
+    if(NOT CMAKE_CONFIGURATION_TYPES OR NOT CMAKE_GENERATOR MATCHES "Visual Studio")
+      return()
+    endif()
+    foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+      string(TOUPPER "${config}" config_upper)
+      if(NOT config_upper STREQUAL "DEBUG")
+        set_target_properties(${target} PROPERTIES
+                              EXCLUDE_FROM_DEFAULT_BUILD_${config_upper} TRUE)
+      endif()
+    endforeach()
+  endfunction()
 endif()
 
 if(NOT WIN32)
@@ -55,7 +90,7 @@ if(MINGW)
 endif()
 # Development-only tool: intentionally no install() rule.
 
-if(DESKTOP_PET_BUILD_TESTS)
+if(DESKTOP_PET_TESTS_ENABLED)
   add_subdirectory(tests)
 endif()
 
