@@ -6,9 +6,13 @@ from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent  # 仓库根: packaging/ 的上一级
 datas = [(str(ROOT / "src" / "ai_service" / "resources"), "ai_service/resources")]
+# openai.helpers 只在语音辅助功能中使用，会额外拉入 numpy；本项目未使用。
+openai_modules = collect_submodules(
+    "openai", filter=lambda name: name != "openai.helpers"
+)
 hiddenimports = (
     collect_submodules("uvicorn")
-    + collect_submodules("openai")
+    + openai_modules
     + collect_submodules("websockets")
     + ["anyio._backends._asyncio"]
 )
@@ -22,7 +26,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["ai_service.tests", "ai_service.tools"],
+    # 本项目不使用 zoneinfo，Windows 上无需额外 tzdata 数据包。
+    excludes=["ai_service.tests", "ai_service.tools", "tzdata"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

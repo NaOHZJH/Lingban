@@ -11,6 +11,10 @@ namespace config_ini
 {
 constexpr int kVersion  = 1;
 constexpr int kMaxSteps = 8; // 与 interpolation::maxSteps 保持一致
+// [render] cache_frames: 常驻纹理帧数上限, 决定显存峰值
+constexpr int kMinCacheFrames     = 4;
+constexpr int kMaxCacheFrames     = 4096;
+constexpr int kDefaultCacheFrames = 32;
 
 enum class Level
 {
@@ -37,6 +41,7 @@ struct Values
     int version    = kVersion;
     int steps      = 0; // 0..kMaxSteps
     bool bake      = false;
+    int cacheFrames = kDefaultCacheFrames; // 常驻纹理帧数上限(显存 ≈ cacheFrames x 单帧)
     int width      = 0; // 逻辑像素; 0 = 沿用屏幕比例自动
     int height     = 0;
     double scale   = 1.0;

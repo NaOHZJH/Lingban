@@ -210,6 +210,18 @@ namespace
         resizeBubble(historyWindow, historyEdit, historyWidthPx, minHistoryLines, maxHistoryLines);
     }
 
+    // 未连接时在输出气泡里直说; 输入框内容保留, 也不写进历史
+    void showWarning(const std::wstring &text)
+    {
+        if (bubbleEdit == nullptr)
+            return;
+        outputHidden = false;
+        clearOutput();
+        insertOutput(text);
+        replyBuffer.clear();
+        replyOpen = false;
+    }
+
     void send()
     {
         const int length = GetWindowTextLengthW(inputEdit);
@@ -219,8 +231,13 @@ namespace
         const int copied = GetWindowTextW(inputEdit, text.data(), length + 1);
         text.resize(static_cast<std::size_t>(copied));
         const SendResult result = sendHandler(text);
+        if (result == SendResult::kNotConnected)
+        {
+            showWarning(L"AI 服务未连接，消息未发送。请稍候再试。");
+            return;
+        }
         if (result != SendResult::kSent)
-            return; // 输入保留; 未连接/忙碌/校验失败都不在气泡里提示
+            return; // 输入保留; 忙碌/校验失败不在气泡里提示
         historyText += L"我：" + text + L"\r\n"; // 输入只进历史, 气泡仍只显示回复
         refreshHistory();
         SetWindowTextW(inputEdit, L"");
@@ -621,7 +638,30 @@ bool Dialog::hovered()
         return false;
     // layered 窗口按逐像素 alpha 命中, 压在角色的透明区会落到下层窗口; 子控件只认根窗口
     const HWND hit = GetAncestor(WindowFromPoint(point), GA_ROOT);
-    return hit == petWindow || hit == inputWindow || hit == bubbleWindow || hit == historyWindow;
+    const bool rawHover = hit == petWindow || hit == inputWindow || hit == bubbleWindow || hit == historyWindow;
+    const auto now = std::chrono::steady_clock::now();
+    if (rawHover)
+    {
+        hoverState = true;
+        lastHoverSeen = now;
+        return true;
+    }
+    if (hoverState == false)
+        return false;
+
+    // 动画帧会改变角色边缘像素的 alpha，逐像素命中在边缘会一帧命中、一帧落空。
+    // 光标仍在桌宠窗口矩形内时短暂保持悬停，别让 behavior 的 hover/walk 规则来回切换；
+    // 透明角落停太久仍会退出，避免整块矩形都变成永久悬停区。
+    RECT pet{};
+    if (petWindow != nullptr && GetWindowRect(petWindow, &pet) != FALSE && PtInRect(&pet, point) &&
+        now - lastHoverSeen < std::chrono::milliseconds(1000))
+        return true;
+
+    // 已经离开桌宠矩形：短暂保留，吸收窗口移动/单帧命中抖动。
+    if (now - lastHoverSeen < std::chrono::milliseconds(300))
+        return true;
+    hoverState = false;
+    return false;
 }
 
 bool Dialog::visible() const

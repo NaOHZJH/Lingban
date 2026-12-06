@@ -12,7 +12,17 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+
+// toml++ v3.4.0 的 operator"" _tpath/_toml 在 Clang 上会触发
+// -Wdeprecated-literal-operator；这是 vendored 头文件的写法问题。
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-literal-operator"
+#endif
 #include <tomlplusplus/toml.hpp>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 
 namespace
 {
@@ -74,8 +84,25 @@ toml::table parseConfig(const std::string& text)
     return text.empty() ? toml::table{} : toml::parse(text);
 }
 
+// [platform] 里的目录: 位于 exe 目录下时按相对路径落盘, 整个目录搬走也不用改配置
+std::filesystem::path resolveStoredPath(const std::string &text, const std::filesystem::path &root)
+{
+    const std::filesystem::path path = toWide(text);
+    return path.is_absolute() ? path : root / path;
+}
+
+std::string storePath(const std::filesystem::path &path, const std::filesystem::path &root)
+{
+    if (path.empty()) return {};
+    std::error_code ec;
+    const auto relative = std::filesystem::relative(path, root, ec);
+    if (!ec && !relative.empty() && *relative.begin() != std::filesystem::path(L".."))
+        return toUtf8(relative.wstring());
+    return toUtf8(path.wstring()); // 外部目录保持绝对路径
+}
+
 // 一次读完整份 settings.conf: [model]/[logging] 给服务, [platform] 给界面
-void readSettings(const std::filesystem::path& file, Settings& settings)
+void readSettings(const std::filesystem::path& file, const std::filesystem::path& root, Settings& settings)
 {
     settings.snapshot = bytes(file);
     auto table = parseConfig(settings.snapshot);
@@ -92,11 +119,11 @@ void readSettings(const std::filesystem::path& file, Settings& settings)
     settings.apiKeyEnv = get("model", "api_key_env");
     settings.logLevel = get("logging", "level", "INFO");
     if (const auto pet = table["platform"]["pet"].value<std::string>())
-        settings.pet = toWide(*pet);
+        settings.pet = resolveStoredPath(*pet, root);
     if (const auto* pets = table["platform"]["pets"].as_array())
         for (const auto& item : *pets)
             if (const auto value = item.value<std::string>())
-                settings.pets.push_back(toWide(*value));
+                settings.pets.push_back(resolveStoredPath(*value, root));
 }
 
 // 官方地址是 https://api.deepseek.com；旧配置可能带 /v1 或尾斜杠，仍识别为 DeepSeek
@@ -224,7 +251,7 @@ Settings load(const SettingsPaths &paths)
         SettingsLock lock(paths);
         recover(paths);
         migrateLegacy(paths);
-        readSettings(paths.settings, settings);
+        readSettings(paths.settings, paths.root, settings);
     } catch (...) {
         settings.loadError = L"无法读取或恢复设置，请检查配置语法、权限及备份文件；原文件不会被覆盖。";
     }
@@ -262,10 +289,10 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
         if (logging) logging->insert_or_assign("level", settings.logLevel);
 
         toml::table platform;
-        const auto petPath = toUtf8(settings.pet.wstring());
+        const auto petPath = storePath(settings.pet, paths.root);
         if (!petPath.empty()) platform.insert_or_assign("pet", petPath);
         toml::array pets;
-        for (const auto& pet : settings.pets) pets.push_back(toUtf8(pet.wstring()));
+        for (const auto& pet : settings.pets) pets.push_back(storePath(pet, paths.root));
         if (!pets.empty()) platform.insert_or_assign("pets", std::move(pets));
         if (platform.empty()) table.erase("platform");
         else table.insert_or_assign("platform", std::move(platform));

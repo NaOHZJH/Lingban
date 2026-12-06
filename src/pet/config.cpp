@@ -47,7 +47,7 @@ bool writeDefault(const std::filesystem::path& path)
     file << "# Lingban Pet 用户覆盖模板\n";
     file << "# 只写需要覆盖的键；未写的键继续沿用 <角色目录>/card.conf。\n";
     file << "# 需要改配置版本时再写 [meta] / version。\n\n";
-    file << "# [render]\n# steps = 3\n# bake = false\n\n";
+    file << "# [render]\n# steps = 3\n# bake = false\n# cache_frames = 32\n\n";
     file << "# [window]\n# width = 320\n# height = 320\n# scale = 1.0\n\n";
     file << "# [animations.idle]\n# frame_ms = 250\n\n";
     file << "# [emotions]\n# happy = happy\n# sad = sad\n# curious = think\n";

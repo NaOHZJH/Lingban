@@ -152,9 +152,9 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
         logger.warning("Platform", "Failed to terminate the previous service job");
     servicePort = freePort();
     const std::wstring port = L" --port " + std::to_wstring(servicePort);
-    // settings.conf 与 platform.exe 同目录, 服务与设置界面读同一份
+    // settings.conf 与 Lingban.exe 同目录, 服务与设置界面读同一份
     const std::wstring config = L" --config " + quotePath(dir / L"settings.conf");
-    // Release 构建把 ai_service.exe 与 pet.exe/platform.exe 放同一目录, 与 pet 一样直接拉起
+    // Release 构建把 ai_service.exe 与 pet.exe/Lingban.exe 放同一目录, 与 pet 一样直接拉起
     const std::filesystem::path packaged = dir / L"ai_service.exe";
     if (std::filesystem::exists(packaged))
         return spawn(quotePath(packaged) + port + config, dir, packaged.string());
@@ -171,7 +171,7 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
         return true;
 
     logger.error("Platform",
-                 "AI service not found: put ai_service.exe next to platform.exe, or create .venv with ai_service installed");
+                 "AI service not found: put ai_service.exe next to Lingban.exe, or create .venv with ai_service installed");
     return false;
 }
 } // namespace platform

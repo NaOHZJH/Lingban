@@ -499,10 +499,14 @@ void applyRender(const Raw& raw, config_ini::Values& values, Diagnostics& diagno
     const auto section = raw.sections.find("render");
     if (section == raw.sections.end())
         return;
-    warnUnknownKeys(section->second, {"steps", "bake"}, diagnostics);
+    warnUnknownKeys(section->second, {"steps", "bake", "cache_frames"}, diagnostics);
 
     if (const auto field = section->second.find("steps"); field != section->second.end())
         values.steps = intInRange(field->second, 0, config_ini::kMaxSteps, 0, diagnostics);
+    if (const auto field = section->second.find("cache_frames"); field != section->second.end())
+        values.cacheFrames = intInRange(field->second, config_ini::kMinCacheFrames,
+                                        config_ini::kMaxCacheFrames, config_ini::kDefaultCacheFrames,
+                                        diagnostics);
     if (const auto field = section->second.find("bake"); field != section->second.end())
     {
         bool bake = false;

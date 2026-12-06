@@ -88,6 +88,22 @@ int main(int argc, char** argv)
     check(back.pet == pet);
     check(back.pets.size() == 1 && back.pets[0] == pet);
 
+    // exe 目录内的素材按相对路径落盘: 整个目录搬走也不用改配置, 读回来仍是绝对路径
+    const path localPet = paths.root / L"assets" / L"Firefly";
+    create_directories(localPet / L"appearance" / L"idle", ec);
+    { std::ofstream frame(localPet / L"appearance" / L"idle" / L"frame_00.png"); frame << "png"; }
+    auto local = back;
+    local.pet = localPet;
+    local.pets.clear();
+    check(save(paths, local, error));
+    check(load(paths).pet == localPet);
+    {
+        std::ifstream f(paths.settings);
+        std::string text((std::istreambuf_iterator<char>(f)), {});
+        check(text.find("Firefly") != std::string::npos);
+        check(text.find("lingban-settings-tests-") == std::string::npos); // 目录内不再写绝对路径
+    }
+
     // 目录扫描: appearance/<动作> 里有 png 才算素材, 已登记目录排在后面
     const path assets = root / L"assets";
     create_directories(assets / L"default" / L"appearance" / L"walk", ec);

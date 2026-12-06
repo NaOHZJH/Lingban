@@ -50,6 +50,16 @@ int main()
     check(sample.a == 10 && sample.b == 0);
     check(interpolation::sample({}, 100, 0, 3).a == 0);
 
+    // phase 只给序号: 流式纹理缓存靠它按需取帧
+    const auto p1 = interpolation::phase(50, 100, 2, 3);
+    check(p1.index == 0 && p1.next == 1 && p1.mix == 0.5f);
+    const auto p2 = interpolation::phase(150, 100, 2, 3);
+    check(p2.index == 1 && p2.next == 0 && p2.mix == 0.5f);
+    const auto emptyPhase = interpolation::phase(0, 100, 0, 3);
+    check(emptyPhase.index == 0 && emptyPhase.next == 0);
+    const auto noStep = interpolation::phase(250, 100, 2, 0);
+    check(noStep.index == 0 && noStep.next == 0 && noStep.mix == 0.0f);
+
     // 帧文件自然排序: frame_109 排在 frame_11 之后, 前导零不影响帧号
     std::vector<path> names{path(L"frame_11.png"), path(L"frame_109.png"), path(L"frame_2.png"),
                             path(L"frame_00.png"), path(L"frame_01.png")};
@@ -66,11 +76,34 @@ int main()
     create_directories(root, ec);
     Log logger;
 
+    // 后台解码用的纯函数: 读文件 + stb 解码 + 预乘 alpha, 不碰 GL
+    {
+        const auto pngDir = root / L"png";
+        create_directories(pngDir, ec);
+        const unsigned char png1x1[] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00,
+                                        0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                        0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00,
+                                        0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xFC, 0xCF,
+                                        0xC0, 0x50, 0x0F, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xA9, 0x8C,
+                                        0x21, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42,
+                                        0x60, 0x82};
+        {
+            std::ofstream file(pngDir / L"one.png", std::ios::binary);
+            file.write(reinterpret_cast<const char *>(png1x1), sizeof(png1x1));
+        }
+        DecodedImage decoded;
+        check(decodeImageFile(pngDir / L"one.png", decoded));
+        check(decoded.width == 1 && decoded.height == 1 && decoded.pixels.size() == 4 && decoded.hash != 0);
+        check(decoded.pixels[0] <= decoded.pixels[3] && decoded.pixels[1] <= decoded.pixels[3] &&
+              decoded.pixels[2] <= decoded.pixels[3]); // 预乘后各通道不超过 alpha
+        check(!decodeImageFile(pngDir / L"missing.png", decoded) && decoded.pixels.empty());
+    }
+
     // INI: 分节、默认合并、每动作覆盖、全局 fps、未知节 Warning
     const auto iniDir = root / L"ini";
     write(iniDir / L"card.conf",
           "[meta]\nversion = 1\n"
-          "[render]\nsteps = 3\nbake = false\n"
+          "[render]\nsteps = 3\nbake = false\ncache_frames = 8\n"
           "[window]\nwidth = 320\nheight = 240\nscale = 1.5\n"
           "[animations]\nfps = 20\n"
           "[animations.idle]\nframe_ms = 320\n"
@@ -78,6 +111,7 @@ int main()
           "[unknown]\nx = 1\n");
     Config ini(logger, iniDir, {{"idle", 2}, {"walk", 8}}, root / L"user-ini");
     check(ini.getSteps() == 3 && ini.getBake() == false);
+    check(ini.getCacheFrames() == 8);
     check(ini.getWidth() == 320 && ini.getHeight() == 240 && ini.getScale() == 1.5);
     check(ini.frameMs("idle") == 320 && ini.frameMs("walk") == 200);
     check(ini.hasError() == false && ini.getDiagnostics().empty() == false); // unknown section
@@ -86,12 +120,13 @@ int main()
     // 单个字段非法: 用默认值 + Warning, 不中断
     const auto invalid = root / L"invalid";
     write(invalid / L"card.conf",
-          "[render]\nsteps = 99\nbake = maybe\n"
+          "[render]\nsteps = 99\nbake = maybe\ncache_frames = 9999\n"
           "[window]\nwidth = 100\nheight = 0\nscale = 20\n"
           "[animations.idle]\nframe_ms = 1\nfps = 300\n"
           "[unknown]\nx = 1\n");
     Config invalidConfig(logger, invalid, {{"idle", 2}}, root / L"user-invalid");
     check(invalidConfig.getSteps() == 0 && invalidConfig.getBake() == false);
+    check(invalidConfig.getCacheFrames() == 32); // 越界回默认
     check(invalidConfig.getWidth() == 0 && invalidConfig.getHeight() == 0 && invalidConfig.getScale() == 1.0);
     check(invalidConfig.frameMs("idle") == 1500);
     check(invalidConfig.hasError() == false && invalidConfig.getDiagnostics().empty() == false);

@@ -14,7 +14,7 @@ struct Provider
 
 const std::vector<Provider> &providers();
 
-// 设置统一存 platform.exe 同目录的 settings.conf:
+// 设置统一存 Lingban.exe 同目录的 settings.conf:
 // [model]/[logging] 由 Python 服务通过 --config 读取, [platform] 段存桌宠选择
 struct Settings
 {
@@ -23,7 +23,7 @@ struct Settings
     std::string apiKey;
     std::string apiKeyEnv; // 旧配置把密钥放环境变量时保留; 有 apiKey 就不写它
     std::string logLevel = "INFO";
-    std::filesystem::path pet;               // 当前素材目录(绝对路径)
+    std::filesystem::path pet;               // 当前素材目录(读取时解析为绝对路径; exe 目录内的按相对路径落盘)
     std::vector<std::filesystem::path> pets; // 用户添加过的目录
 
     std::string snapshot; // 整份 settings.conf 的原始内容, 用于检测外部改动
@@ -37,7 +37,7 @@ bool migrateLegacyDeepSeek(Settings &settings);
 
 struct SettingsPaths
 {
-    std::filesystem::path root;     // platform.exe 所在目录(构建根目录)
+    std::filesystem::path root;     // Lingban.exe 所在目录(构建根目录)
     std::filesystem::path settings; // <root>/settings.conf
 };
 

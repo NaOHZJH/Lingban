@@ -19,7 +19,7 @@
 | 模拟客户端 | 仅作为开发调试与验收工具，不作为交付产物，不打入正式安装包 |
 | 后端打包工具 | PyInstaller 单文件（2026-12-06 确认仅保留这一条打包路径） |
 | 后端产物形式 | 使用单文件模式（onefile），交付单个可执行程序，资源与依赖打包在内 |
-| 配置位置 | 单一 `settings.conf` 与 `platform.exe` 同目录（构建根目录），由 platform 维护并传给服务；日志与数据仍在用户数据目录 |
+| 配置位置 | 单一 `settings.conf` 与 `Lingban.exe` 同目录（构建根目录），由 platform 维护并传给服务；日志与数据仍在用户数据目录 |
 | 运行数据位置 | 日志与持久化数据放在用户数据目录；程序及只读资源随安装包分发 |
 | 配置加载时机 | 服务端启动时读取配置文件 |
 | 变更规则 | 如需调整或补充，先提示用户并获得确认，再进行改动 |
@@ -31,7 +31,7 @@
 | 事项 | 待明确内容 |
 | --- | --- |
 | WebSocket 接入细节 | C++ 通信模块直连 Python WebSocket 已确认；监听地址、端口分配与发现、连接鉴权待确认 |
-| 后端集成细节 | PyInstaller 单文件已确认（Nuitka 已于 2026-12-06 移除）；产物为与 `platform.exe` 同目录的 `ai_service.exe`；C++ 客户端安装后的依赖布局待约定；目标架构在正式开发打包与分发模块时再确认 |
+| 后端集成细节 | PyInstaller 单文件已确认（Nuitka 已于 2026-12-06 移除）；产物为与 `Lingban.exe` 同目录的 `ai_service.exe`；C++ 客户端安装后的依赖布局待约定；目标架构在正式开发打包与分发模块时再确认 |
 | 生命周期协调 | 客户端负责拉起与管理服务；具体启动参数、就绪通知、退出超时及清理机制待确定 |
 | 配置规范 | 已于 2026-11-29 确认，见下文确认记录；新增配置字段仍需确认 |
 | 流式输出与取消 | 协议语义已于 2026-11-29 确认；具体实现与上游取消能力待落实 |
@@ -200,7 +200,7 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 
 ## 2026-12-06 后端打包实现确认
 
-- 使用 PyInstaller 单文件打包 `ai_service`，产物固定为 `<仓库>/build/ai_service.exe`，与 `pet.exe`、`platform.exe` 并列；platform 优先拉起 `<platform.exe 目录>\ai_service.exe`，找不到再退回 `.venv` 的 `pythonw -m ai_service` 与 `py -3.13`。
+- 使用 PyInstaller 单文件打包 `ai_service`，产物固定为 `<仓库>/build/ai_service.exe`，与 `pet.exe`、`Lingban.exe` 并列；platform 优先拉起 `<Lingban.exe 目录>\ai_service.exe`，找不到再退回 `.venv` 的 `pythonw -m ai_service` 与 `py -3.13`。
 - 入口为 `packaging/entry.py`（保持 `ai_service` 包上下文并转发 `__main__.main`）；spec 把 `src/ai_service/resources` 放到 `ai_service/resources`，并收集 `uvicorn` / `openai` / `websockets` 子模块与 `anyio._backends._asyncio`；`ai_service.tests`、`ai_service.tools` 不打包。
 - 采用 console 构建；platform 以 `CREATE_NO_WINDOW` 拉起，不弹控制台窗口。入口在标准流为 `None` 时兜底到 `os.devnull`，保证无控制台启动时 uvicorn 日志不报错。
 - `websockets` 调整为运行时依赖（uvicorn WebSocket 必需）；PyInstaller 放在 `packaging` extra，不进入运行时依赖。
@@ -209,19 +209,19 @@ WebSocket 监听、端口发现、鉴权、后端进程启动与就绪/退出协
 
 ## 2026-12-06 打包工具收敛与单文件产物确认
 
-双轨方案落地后，用户确认删除 Nuitka，并把 PyInstaller 产物改为单文件：Release 构建在 `<仓库>/build/` 下产出 `pet.exe`、`platform.exe`、`ai_service.exe` 三件，不再有嵌套目录。
+双轨方案落地后，用户确认删除 Nuitka，并把 PyInstaller 产物改为单文件：Release 构建在 `<仓库>/build/` 下产出 `pet.exe`、`Lingban.exe`、`ai_service.exe` 三件，不再有嵌套目录。
 
 - 脚本只保留 `packaging/build_ai_service_pyinstaller.ps1`，默认使用项目 `.venv/Scripts/python.exe`；`packaging/build_ai_service_nuitka.ps1` 已删除。
 - 依赖下载与安装都在项目 `.venv` 内完成：脚本用同一解释器的 pip 检查并补齐 `.[packaging]`，不调用系统 Python，也不再引入会自行下载编译器的工具。
 - CMake 在 Release 默认构建中通过 `ai_service_exe` 目标产出 `ai_service.exe`（依赖源码与打包配置，产物变化才重打包）；Debug 不打包。显式目标 `ai_service_package_pyinstaller` 与兼容别名 `ai_service_package` 保留。
-- platform 以与 pet 相同的方式托管服务：从 `platform.exe` 同目录拉起 `ai_service.exe`，挂进 Job Object，退出走 `/shutdown` + 5 秒兜底。
+- platform 以与 pet 相同的方式托管服务：从 `Lingban.exe` 同目录拉起 `ai_service.exe`，挂进 Job Object，退出走 `/shutdown` + 5 秒兜底。
 - 打包依赖只在 `packaging` extra：`pyinstaller>=6.11,<7`；Nuitka 已从依赖中移除。
 - 单文件代价：启动先解压到 `%TEMP%`（首启约 1–2 秒），部分杀软可能拦截首次运行；目录模式启动更快，但产物是文件夹而非三个并列 exe。
 
 ## 2026-12-07 platform 设置与桌宠菜单确认
 
-- 设置持久化为单一 `settings.conf`，放在 `platform.exe` 同目录（构建根目录），不再写 `%LOCALAPPDATA%\DesktopPet\config.toml` / `platform.json`；`[model]` / `[logging]` 供服务读取，`[platform]` 存 `pet` 与 `pets`。
-- platform 拉起服务时追加 `--config "<platform.exe 目录>\settings.conf"`（单文件产物、venv、py 三条路径一致）；ai_service 允许并忽略 `[platform]` 顶层段，其余未知字段仍报错。
+- 设置持久化为单一 `settings.conf`，放在 `Lingban.exe` 同目录（构建根目录），不再写 `%LOCALAPPDATA%\DesktopPet\config.toml` / `platform.json`；`[model]` / `[logging]` 供服务读取，`[platform]` 存 `pet` 与 `pets`。
+- platform 拉起服务时追加 `--config "<Lingban.exe 目录>\settings.conf"`（单文件产物、venv、py 三条路径一致）；ai_service 允许并忽略 `[platform]` 顶层段，其余未知字段仍报错。
 - 首次启动 `settings.conf` 不存在时，从旧 `config.toml` 与 `platform.json` 迁移，旧文件保留不删。
 - 桌宠输出与历史拆成两个气泡：输出气泡只保留最后一次回复；历史大气泡显示 `我：` / `<桌宠名>：`。双击某个气泡只隐藏该气泡，右键桌宠菜单可分别显示/隐藏两个气泡，另有 `隐藏全部气泡`；30 秒无交互且输入框为空时自动收起并恢复游走。历史仅本次运行内保存。
 - DeepSeek 默认地址改为官方 `https://api.deepseek.com`；旧 `/v1` 与尾斜杠仍识别为 DeepSeek。platform 启动时把旧 `deepseek-chat` / `deepseek-v4-flash` 迁移为 `deepseek-flash`，`deepseek-reasoner` 迁移为 `deepseek-v4-pro`，并原子写回 `config.toml`；失败只记 Warning。

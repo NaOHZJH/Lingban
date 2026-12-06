@@ -107,8 +107,8 @@ int main()
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
 
-    platform::startService(service, serviceJob, logger, dir, servicePort); // 服务先起, 桌宠扫不到会自己重扫
-    startPet();
+    startPet(); // 先起桌宠: 窗口和动画立刻可见, 服务在后台拉起, pet 扫不到会自己重扫
+    platform::startService(service, serviceJob, logger, dir, servicePort);
 
     MSG message{};
     while (quit == false)

@@ -1,6 +1,7 @@
 #pragma once
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include <chrono>
 #include <functional>
 #include <string>
 #include "chat.hpp"
@@ -11,6 +12,8 @@ class Dialog
 {
 private:
     bool ready = false;
+    bool hoverState = false; // 逐像素命中在动画边缘会抖动，保留稳定悬停状态
+    std::chrono::steady_clock::time_point lastHoverSeen{};
 
 public:
     Dialog(GLFWwindow *petWindow, Log &logger, std::wstring petName,

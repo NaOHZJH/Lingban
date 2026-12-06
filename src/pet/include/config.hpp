@@ -32,6 +32,7 @@ class Config
     double tickMs() const; // 主循环间隔: min(20ms, 1000/fps), 未配置 fps 时 20ms
     int getSteps() const { return values.steps; }
     bool getBake() const { return values.bake; }
+    int getCacheFrames() const { return values.cacheFrames; } // 常驻纹理帧数上限
     int getWidth() const { return values.width; }   // 0 = 自动
     int getHeight() const { return values.height; } // 0 = 自动
     double getScale() const { return values.scale; }

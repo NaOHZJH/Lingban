@@ -1,4 +1,4 @@
-// Icon + version info for pet.exe / platform.exe; data from the ico and info.txt beside this file.
+// Icon + version info for pet.exe / Lingban.exe; data from the ico and info.txt beside this file.
 // No #include: llvm-rc leaves a preprocessed temp file in this directory when the rc includes headers.
 
 // ID 1 (IDI_ICON1 in resource.h): Explorer picks the lowest icon ID for the exe file icon.

@@ -278,10 +278,10 @@ AGENTS.md                  # 项目执行约定
 
 ## 配置与路径（2026-11-29）
 
-当前启动必须提供有效的 TOML 配置。`platform.exe` 与 `ai_service.exe` 默认读同目录的 `build/settings.conf`：
+当前启动必须提供有效的 TOML 配置。`Lingban.exe` 与 `ai_service.exe` 默认读同目录的 `build/settings.conf`：
 `[model]` / `[logging]` 给服务，`[platform]` 存桌宠选择；日志目录为 `%LOCALAPPDATA%\DesktopPet\logs`，数据目录为同级 `data`。
 首次启动时若 `settings.conf` 不存在，platform 会把旧的 `%LOCALAPPDATA%\DesktopPet\config.toml` 与 `platform.json` 迁移进来（旧文件保留）。
-单独运行 `python -m ai_service` 时仍默认读 `%LOCALAPPDATA%\DesktopPet\config.toml`；platform 启动服务会显式传 `--config <platform.exe 目录>\settings.conf`。
+单独运行 `python -m ai_service` 时仍默认读 `%LOCALAPPDATA%\DesktopPet\config.toml`；platform 启动服务会显式传 `--config <Lingban.exe 目录>\settings.conf`。
 填写方式见 `config.example.toml`，示例中的地址和密钥只是占位值，不能用于真实模型调用。
 
 可用 `--data-dir <绝对路径>` 覆盖用户数据根目录（同时改变默认配置位置）；
@@ -320,17 +320,17 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-Release 产物为 `build/pet.exe` 与统一入口 `build/platform.exe`；Debug 构建额外生成测试可执行文件与 `build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）。素材在 `build/assets/<角色名>/`（`card.conf` + `appearance/<动作>/*.png`），经 `platform.exe` 启动时按角色目录绝对路径传给桌宠，不再依赖启动目录。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。使用 Visual Studio 多配置生成器时，测试目标存在于工程中，但被排除出 Release 的默认解决方案构建，请用 `ctest -C Debug` 运行。
+Release 产物为 `build/pet.exe` 与统一入口 `build/Lingban.exe`；Debug 构建额外生成测试可执行文件与 `build/chat_check.exe`（无窗口自检：扫描、收发、断线重连，需先启动 mock 后端）。素材在 `build/assets/<角色名>/`（`card.conf` + `appearance/<动作>/*.png`），经 `Lingban.exe` 启动时按角色目录绝对路径传给桌宠，不再依赖启动目录。GLFW、glad、stb_image 随仓库分发，配置与构建不联网；只构建客户端时加 `-DDESKTOP_PET_BUILD_PET=OFF`，`msvc` 预设需在 VS 开发者命令行里运行。使用 Visual Studio 多配置生成器时，测试目标存在于工程中，但被排除出 Release 的默认解决方案构建，请用 `ctest -C Debug` 运行。
 
-## 统一入口 platform（2026-12-03）
+## 统一入口 Lingban（platform 模块，2026-12-03）
 
-`build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程各自挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程；service 使用独立 Job，重启前整树回收 PyInstaller onefile 的父/子进程。platform 使用 `Local\LingbanPlatformInstance` 命名 Mutex 做单实例，第二个实例提示后退出；AI 服务异常退出时自动重启，最多 3 次（用户主动改配置后重新计数）。
+`build/Lingban.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程各自挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程；service 使用独立 Job，重启前整树回收 PyInstaller onefile 的父/子进程。platform 使用 `Local\LingbanPlatformInstance` 命名 Mutex 做单实例，第二个实例提示后退出；AI 服务异常退出时自动重启，最多 3 次（用户主动改配置后重新计数）。
 
 - 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
 - 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商 DeepSeek / 自定义、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；切换形象会重启 AI 服务，内存会话不保留（用户已确认此行为），AI 配置变化也会重启后端。
-- 落盘：设置统一写 `<platform.exe 目录>\settings.conf`（TOML：`[model]` / `[logging]` 给 Python 服务，`[platform]` 存 `pet` 与 `pets`，只登记路径、不复制）；`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里。platform 启动服务时用 `--config` 指向它。
-- 服务启动按顺序探测：`<platform.exe 目录>\ai_service.exe`（Release 构建产物，与 pet 同目录同方式拉起）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
-- `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
+- 落盘：设置统一写 `<Lingban.exe 目录>\settings.conf`（TOML：`[model]` / `[logging]` 给 Python 服务，`[platform]` 存 `pet` 与 `pets`，只登记路径、不复制）；角色目录位于 exe 目录内时按**相对路径**落盘，整个安装目录可整体搬走，外部目录仍存绝对路径；`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里。platform 启动服务时用 `--config` 指向它。
+- 服务启动按顺序探测：`<Lingban.exe 目录>\ai_service.exe`（Release 构建产物，与 pet 同目录同方式拉起）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
+- `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。动画按帧**流式加载**：启动只列帧文件，`idle`/`walk` 等实际播到的帧才解码；贴图放进共享的有界缓存（`[render] cache_frames`，默认 32 帧），重复内容按哈希去重，纹理约 34MB、整进程约 70MB（含 GL 上下文固定开销），不随素材量增长。
 - 两个气泡：输出气泡只显示**最后一次** AI 回复（新一轮开始时清空重写），历史大气泡显示 `我：…` / `<桌宠名>：…`；双击某个气泡只隐藏该气泡，右键桌宠菜单可分别 `输出气泡：显示/隐藏`、`历史气泡：显示/隐藏`，`查看历史对话` 打开并刷新历史，另有 `隐藏全部气泡`。历史只保留本次运行。30 秒无交互且输入框为空（且未在打字）时自动收起输入框与气泡并恢复游走；输入框有文字时不会自动收起。
 
 ### 角色配置 card.conf（INI，2026-12-06）
@@ -343,7 +343,8 @@ version = 1
 
 [render]
 steps = 3          # 0..8，插在关键帧之间的中间画数
-bake = false       # true 时启动阶段烘焙成纹理
+bake = false       # 兼容保留；烘焙帧与运行时插值视觉等价，现已统一走流式缓存，不再预生成
+cache_frames = 32  # 常驻纹理帧数上限（4..4096），实测每帧约 1MB 显存
 
 [window]
 width = 320        # 逻辑像素；width/height 同时为 0 时沿用屏幕高度 20%
@@ -366,7 +367,8 @@ curious = think    # neutral 不覆盖普通动作
 - `[emotions]` 只接受 `happy`/`sad`/`curious`，值大小写不敏感匹配 `appearance/<动作>`；未知动作给 Warning 并回退（同名动作 → `idle`）。
 - 合并顺序：内置默认 ← `<角色目录>/card.conf` ← `%LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf`；所有相对路径以角色目录为根。用户覆盖首次创建时只生成注释模板，不复制 `card.conf` 的默认值，避免旧覆盖把后续 `card.conf` 更新（如 `steps`）永久盖住。
 - 诊断分级：语法/未知节/未知键/单字段非法 → Warning 并用默认值；`[meta].version` 高于当前版本 → Error，加载失败并保留上一份有效配置。
-- 热重载：pet 主循环约 1s 检查一次两份配置文件，成功则原子替换帧时长/插值设置；`bake` 与 `[window]` 变化需重启 pet 生效；失败保留旧配置并写日志/气泡提示。
+- 纹理显存：默认只给**当前帧 + 下一帧**保留贴图，全部动作共用一份按内容哈希去重的有界缓存（`cache_frames`，默认 32 帧；实测每帧约 1MB，纹理约 34MB，整进程含 GL 上下文等固定开销约 70MB）；超出容量按最久未用淘汰。缺帧由**后台线程解码**（预取 4 帧，约 40–80ms 余量），主线程只做 `glTexImage2D` 上传，不再随 tick 卡解码；显存与动作数/总帧数无关，调到 8 帧可再省约 25MB。`bake` 字段兼容保留但已忽略：烘焙帧与运行时插值视觉等价，流式缓存下不再预生成。
+- 热重载：pet 主循环约 1s 检查一次两份配置文件，成功则原子替换帧时长/插值设置；`steps`、`cache_frames` 即时生效（`cache_frames` 只缩容淘汰），`[window]` 变化需重启 pet 生效；失败保留旧配置并写日志/气泡提示。
 - `[animations].fps` 同时决定主循环轮询间隔 `min(20ms, 1000/fps)`（未配置 20ms，低帧率不会拖慢鼠标/点击采样）；每个 `[animations.<动作>].fps` 只影响该动作帧时长。
 - 旧逐行 `@steps`/`@bake`/`动作 毫秒` 格式仍可读取，但会在日志里提示迁移到 INI。
 
@@ -408,7 +410,7 @@ animation = idle
 
 ## 后端打包（PyInstaller 单文件，2026-12-06）
 
-`packaging/entry.py` 是唯一打包入口。Release 构建随默认目标产出单文件 `build/ai_service.exe`，与 `pet.exe`、`platform.exe` 并列；platform 启动时优先拉起同目录的 `ai_service.exe`（与 pet 相同的子进程 + Job 托管）。单文件启动会先解压到 `%TEMP%`，首启约 1–2 秒，部分杀软可能拦截首次运行。
+`packaging/entry.py` 是唯一打包入口。Release 构建随默认目标产出单文件 `build/ai_service.exe`，与 `pet.exe`、`Lingban.exe` 并列；platform 启动时优先拉起同目录的 `ai_service.exe`（与 pet 相同的子进程 + Job 托管）。单文件启动会先解压到 `%TEMP%`，首启约 1–2 秒，部分杀软可能拦截首次运行。
 
 ```powershell
 cmake --preset default

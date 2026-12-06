@@ -46,6 +46,18 @@ namespace
         return std::string(text.begin(), text.end());
     }
 
+    // 素材里重复帧很常见: 用内容哈希去重, 同一张图只占一份纹理
+    std::uint64_t contentHash(const std::vector<unsigned char> &bytes)
+    {
+        std::uint64_t hash = 14695981039346656037ull;
+        for (const unsigned char byte : bytes)
+        {
+            hash ^= byte;
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+
     unsigned int compile(Log &logger, GLenum type, const char *src)
     {
         unsigned int shader = glCreateShader(type);
@@ -327,44 +339,73 @@ void Graphic::clear()
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
-unsigned int Graphic::loadTexture(const std::filesystem::path &path)
+// 只做读盘/解码/预乘, 不碰 GL: 供后台线程预取
+bool decodeImageFile(const std::filesystem::path &path, DecodedImage &image)
 {
-    if (!glReady)
-    {
-        return 0;
-    }
+    image = DecodedImage{};
     // 用 ifstream 读盘: stbi_load 的窄路径走 ACP, 中文素材目录会打不开
     std::ifstream file(path, std::ios::binary);
     std::vector<unsigned char> bytes;
     if (file.is_open())
         bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    int texWidth = 0, texHeight = 0, comp = 0;
-    stbi_uc *pixels = bytes.empty() ? nullptr
-                                    : stbi_load_from_memory(bytes.data(), (int)bytes.size(), &texWidth, &texHeight, &comp, 4); // 统一 RGBA, 透明底靠 alpha
+    if (bytes.empty())
+        return false;
+    int components = 0;
+    stbi_uc *pixels = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &image.width, &image.height,
+                                            &components, 4); // 统一 RGBA, 透明底靠 alpha
     if (pixels == nullptr)
+        return false;
+    image.hash = contentHash(bytes);
+    image.pixels.assign(pixels, pixels + (std::size_t)image.width * image.height * 4);
+    stbi_image_free(pixels);
+    for (std::size_t i = 0; i + 3 < image.pixels.size(); i += 4) // 预乘 alpha, 配合 GL_ONE 混合
+    {
+        const int alpha = image.pixels[i + 3];
+        image.pixels[i] = (unsigned char)(image.pixels[i] * alpha / 255);
+        image.pixels[i + 1] = (unsigned char)(image.pixels[i + 1] * alpha / 255);
+        image.pixels[i + 2] = (unsigned char)(image.pixels[i + 2] * alpha / 255);
+    }
+    return true;
+}
+
+unsigned int Graphic::uploadTexture(const DecodedImage &image)
+{
+    if (!glReady || image.width <= 0 || image.height <= 0 || image.pixels.empty())
+        return 0;
+    unsigned int texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width, image.height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 image.pixels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); // 100px 要放大, 必须线性过滤
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return texture;
+}
+
+unsigned int Graphic::loadTexture(const std::filesystem::path &path, std::uint64_t *hash)
+{
+    if (!glReady)
+        return 0;
+    DecodedImage image;
+    if (decodeImageFile(path, image) == false)
     {
         logger.error("Graphic", "Failed to load texture: " + utf8(path));
         status = false;
         return 0;
     }
-    for (int i = 0; i < texWidth * texHeight * 4; i += 4) // 预乘 alpha, 配合 GL_ONE 混合
-    {
-        const int alpha = pixels[i + 3];
-        pixels[i] = (stbi_uc)(pixels[i] * alpha / 255);
-        pixels[i + 1] = (stbi_uc)(pixels[i + 1] * alpha / 255);
-        pixels[i + 2] = (stbi_uc)(pixels[i + 2] * alpha / 255);
-    }
-    unsigned int texture = 0;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); // 100px 要放大, 必须线性过滤
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    stbi_image_free(pixels);
-    return texture;
+    if (hash != nullptr)
+        *hash = image.hash;
+    return uploadTexture(image);
+}
+
+void Graphic::releaseTexture(unsigned int texture)
+{
+    if (!glReady || texture == 0)
+        return;
+    glDeleteTextures(1, &texture);
 }
 
 void Graphic::draw(unsigned int texture, unsigned int next, float mix, bool flip)

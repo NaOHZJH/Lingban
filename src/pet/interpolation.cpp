@@ -6,24 +6,32 @@ int interpolation::clampSteps(int steps)
     return steps < 0 ? 0 : steps > maxSteps ? maxSteps : steps;
 }
 
+interpolation::Phase
+interpolation::phase(double elapsedMs, double frameMs, std::size_t count, int steps)
+{
+    if (count == 0)
+        return {};
+
+    const double pos        = elapsedMs / (frameMs > 0.0 ? frameMs : 100.0);
+    const std::size_t index = (std::size_t)pos % count;
+    const int pieces        = clampSteps(steps) + 1;
+    if (count < 2 || pieces < 2) // 单帧 / 烘焙后: 逐帧切, 不混合
+        return {index, index, 0.0f};
+
+    const double frac = pos - std::floor(pos);
+    return {index, (index + 1) % count, (float)(std::round(frac * pieces) / pieces)};
+}
+
 interpolation::Sample
 interpolation::sample(const std::vector<unsigned int>& frames, double frameMs,
                       double elapsedMs, int steps)
 {
     if (frames.empty())
         return {};
-
-    const double pos        = elapsedMs / (frameMs > 0.0 ? frameMs : 100.0);
-    const std::size_t index = (std::size_t)pos % frames.size();
-    const int pieces =
-        clampSteps(steps) + 1;           // 每段切成的份数, 也是 mix 的量化粒度
-    if (frames.size() < 2 || pieces < 2) // 单帧 / 烘焙后: 逐帧切, 不混合
-        return {frames[index], 0, 0.0f};
-
-    const double frac = pos - std::floor(pos);
-    return {frames[index],
-            frames[(index + 1) % frames.size()], // 循环首尾也过渡
-            (float)(std::round(frac * pieces) / pieces)};
+    const Phase p = phase(elapsedMs, frameMs, frames.size(), steps);
+    if (frames.size() < 2 || clampSteps(steps) < 1)
+        return {frames[p.index], 0, 0.0f};
+    return {frames[p.index], frames[p.next], p.mix};
 }
 
 std::vector<unsigned int>

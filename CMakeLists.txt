@@ -45,7 +45,7 @@ option(DESKTOP_PET_BUILD_CLIENT "Build the C++ client libraries, CLI and tests" 
 option(DESKTOP_PET_BUILD_PLATFORM "Build the platform host (tray, settings, child processes)" ON)
 option(DESKTOP_PET_BUILD_TESTS "Build C++ tests (Debug only)" ON)
 
-# 运行产物统一放到 build/, 与 assets 同级; pet/platform/ai_service 三件并列
+# 运行产物统一放到 build/, 与 assets 同级; pet/Lingban/ai_service 三件并列
 set(DESKTOP_PET_RUNTIME_DIR "${CMAKE_SOURCE_DIR}/build")
 
 # Windows 可执行文件资源: 图标 + 版本信息
@@ -149,7 +149,7 @@ if(DESKTOP_PET_BUILD_PLATFORM)
   endif()
   target_link_libraries(desktop_pet_platform PRIVATE desktop_pet_log user32 gdi32 shell32 ole32 ws2_32
                                                winhttp)
-  set_target_properties(desktop_pet_platform PROPERTIES OUTPUT_NAME platform
+  set_target_properties(desktop_pet_platform PROPERTIES OUTPUT_NAME Lingban
                         RUNTIME_OUTPUT_DIRECTORY "${DESKTOP_PET_RUNTIME_DIR}")
 
   if(DESKTOP_PET_TESTS_ENABLED)
@@ -169,7 +169,7 @@ if(DESKTOP_PET_BUILD_PLATFORM)
   endif()
 endif()
 
-# ai_service 打包: 单文件 ai_service.exe, 与 pet/platform 并列; Release 构建随 ALL 产出
+# ai_service 打包: 单文件 ai_service.exe, 与 pet/Lingban 并列; Release 构建随 ALL 产出
 option(DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE "Add ai_service packaging targets" ON)
 if(DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE)
   find_program(DESKTOP_PET_VENV_PYTHON NAMES python.exe
@@ -197,7 +197,7 @@ if(DESKTOP_PET_BUILD_AI_SERVICE_PACKAGE)
     add_custom_target(ai_service_package_pyinstaller DEPENDS "${DESKTOP_PET_AI_SERVICE_EXE}")
     # 兼容旧文档里的目标名; 新命令请用 ai_service_package_pyinstaller
     add_custom_target(ai_service_package DEPENDS ai_service_package_pyinstaller)
-    # Release 构建自动产出; Debug 只编 pet/platform, 需要打包时用上面的显式目标
+    # Release 构建自动产出; Debug 只编 pet/Lingban, 需要打包时用上面的显式目标
     if(CMAKE_CONFIGURATION_TYPES)
       add_custom_target(ai_service_exe ALL DEPENDS "${DESKTOP_PET_AI_SERVICE_EXE}")
       foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
