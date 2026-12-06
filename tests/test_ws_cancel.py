@@ -50,7 +50,7 @@ class PreStartCancelTest(unittest.IsolatedAsyncioTestCase):
 
         message = ClientMessage(MessageType.USER_MESSAGE, "sess_1", "req_1", "你好")
         await _handle_user_message(
-            connection, message, sessions, registry, object(), Persona("p", "1", "system"), config,
+            connection, message, sessions, registry, object(), Persona("p", "1", "角色", "system"), config,
             ContextBudget(10_000),
         )
         handle = registry.get("sess_1", "req_1")
@@ -204,7 +204,7 @@ class StreamCloseTest(unittest.IsolatedAsyncioTestCase):
             registry,
             session,
             llm,
-            Persona("p", "1", "system"),
+            Persona("p", "1", "角色", "system"),
             SimpleNamespace(timeout_seconds=5),
             ContextBudget(10_000),
         )

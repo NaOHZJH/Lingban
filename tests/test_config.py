@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 from ai_service.config import ConfigurationError, load_config, prepare_directories
 from ai_service.paths import resolve_paths
+from card_support import write_character_card
 
 VALID = '[model]\nbase_url="https://example.invalid/v1"\nmodel="test"\napi_key="secret-marker"\n'
 
@@ -100,3 +101,62 @@ class ConfigTest(unittest.TestCase):
         self.paths.data.write_text("file")
         with self.assertRaises(ConfigurationError):
             prepare_directories(self.paths)
+
+
+class CharacterConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.paths = resolve_paths(data_dir=Path(self.temp.name))
+        self.paths.config.write_text(VALID, encoding="utf-8")
+
+    def load(self, text: str, override: Path | None = None):
+        self.paths.config.write_text(text, encoding="utf-8")
+        return load_config(self.paths, character_card_override=override)
+
+    def test_absent_section_means_builtin(self):
+        self.assertIsNone(self.load(VALID).character_card)
+
+    def test_relative_card_resolved_from_config_parent(self):
+        card = write_character_card(self.paths.root / "characters" / "demo")
+        config = self.load(VALID + '\n[character]\ncard = "characters/demo/card.json"\n')
+        self.assertEqual(config.character_card, card.resolve())
+
+    def test_absolute_card(self):
+        card = write_character_card(self.paths.root / "characters" / "demo")
+        config = self.load(VALID + f'\n[character]\ncard = "{card}"\n')
+        self.assertEqual(config.character_card, card.resolve())
+
+    def test_invalid_character_sections(self):
+        cases = [
+            VALID + '\n[character]\ncard = "characters/missing/card.json"\n',
+            'character = "not-a-table"\n' + VALID,
+            VALID + "\n[character]\n",
+            VALID + '\n[character]\ncard = ""\n',
+            VALID + '\n[character]\ncard = 1\n',
+            VALID + '\n[character]\ncard = "characters/demo/card.json"\nextra = 1\n',
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(ConfigurationError):
+                    self.load(text)
+
+    def test_override_wins_and_skips_broken_config_card(self):
+        card = write_character_card(self.paths.root / "characters" / "good")
+        text = VALID + '\n[character]\ncard = "characters/missing/card.json"\n'
+        config = self.load(text, override=card)
+        self.assertEqual(config.character_card, card.resolve())
+
+    def test_override_must_be_valid(self):
+        with self.assertRaises(ConfigurationError):
+            self.load(VALID, override=Path("relative/card.json"))
+        with self.assertRaises(ConfigurationError):
+            self.load(VALID, override=self.paths.root / "missing.json")
+
+    def test_card_relative_to_external_config(self):
+        external = self.paths.root / "external" / "config.toml"
+        card = write_character_card(external.parent / "characters" / "demo")
+        paths = resolve_paths(external, self.paths.root)
+        external.write_text(VALID + '\n[character]\ncard = "characters/demo/card.json"\n', encoding="utf-8")
+        config = load_config(paths)
+        self.assertEqual(config.character_card, card.resolve())

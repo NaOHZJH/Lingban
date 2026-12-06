@@ -3,12 +3,13 @@
 import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 
 from .api.ws import websocket_endpoint
-from .config import load_config, prepare_directories
-from .core.context import ContextBudget
+from .config import ConfigurationError, load_config, prepare_directories
+from .core.context import ContextBudget, minimal_input_tokens
 from .core.persona import load_persona
 from .core.requests import RequestRegistry, drain_tasks
 from .core.sessions import SessionStore
@@ -18,7 +19,11 @@ from .logging_setup import close_logging, configure_logging
 from .paths import ServicePaths, resolve_paths
 
 
-def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -> FastAPI:
+def create_app(
+    paths: ServicePaths | None = None,
+    llm: AsyncLLM | None = None,
+    character_card: Path | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         selected = paths if paths is not None else resolve_paths()
@@ -27,9 +32,17 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
         handlers: list[tuple[str, logging.Handler]] = []
         registry = RequestRegistry()
         try:
-            config = load_config(selected)
+            config = load_config(selected, character_card_override=character_card)
             prepare_directories(selected)
-            persona = load_persona(selected.resources)
+            persona = load_persona(selected.resources, config.character_card)
+            budget = ContextBudget.from_config(config)
+            needed = minimal_input_tokens(persona.system_prompt, "")
+            if not budget.fits(needed):
+                raise ConfigurationError(
+                    f"角色 {persona.persona_id} 的提示词超出上下文预算："
+                    f"估算 {needed} tokens，可用 {budget.prompt_tokens}；"
+                    "请缩短提示词，或增大 model.context_window / 减小 model.max_output_tokens"
+                )
             sessions = SessionStore(
                 persona_id=persona.persona_id,
                 persona_version=persona.version,
@@ -40,7 +53,7 @@ def create_app(paths: ServicePaths | None = None, llm: AsyncLLM | None = None) -
             app.state.persona = persona
             app.state.sessions = sessions
             app.state.requests = registry
-            app.state.context_budget = ContextBudget.from_config(config)
+            app.state.context_budget = budget
             app.state.llm = llm if llm is not None else OpenAICompatibleLLM(config)
             handlers = configure_logging(selected, config.log_level)
             app.state.log_handlers = handlers

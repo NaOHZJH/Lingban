@@ -85,6 +85,13 @@ class ParseTest(unittest.TestCase):
             parse_client_message(json.dumps(frame))
         self.assertEqual(caught.exception.code, ErrorCode.INVALID_MESSAGE)
 
+    def test_persona_override_payload_is_rejected(self) -> None:
+        frame = user_frame()
+        frame["payload"]["system_prompt"] = "覆盖人格"
+        with self.assertRaises(ProtocolError) as caught:
+            parse_client_message(json.dumps(frame))
+        self.assertEqual(caught.exception.code, ErrorCode.INVALID_MESSAGE)
+
     def test_invalid_session_id_is_not_echoed(self) -> None:
         with self.assertRaises(ProtocolError) as caught:
             parse_client_message(json.dumps(user_frame(session_id="bad id")))

@@ -3,6 +3,7 @@ import math
 import os
 import tomllib
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .paths import ServicePaths
@@ -23,9 +24,12 @@ class ServiceConfig:
     log_level: str = "INFO"
     context_window: int = 32_768
     max_output_tokens: int = 1_024
+    character_card: Path | None = None
 
 
-def load_config(paths: ServicePaths) -> ServiceConfig:
+def load_config(
+    paths: ServicePaths, character_card_override: Path | None = None
+) -> ServiceConfig:
     def fail(message: str):
         raise ConfigurationError(f"配置文件 {paths.config}: {message}") from None
 
@@ -38,7 +42,7 @@ def load_config(paths: ServicePaths) -> ServiceConfig:
         fail("TOML 语法错误，请检查配置文件")
     except OSError:
         fail("无法读取文件，请检查权限和路径")
-    if set(raw) - {"model", "logging"}:
+    if set(raw) - {"model", "logging", "character"}:
         fail("存在未知的顶层字段")
     model = raw.get("model")
     logging = raw.get("logging", {})
@@ -56,6 +60,41 @@ def load_config(paths: ServicePaths) -> ServiceConfig:
         fail("model 存在未知字段")
     if set(logging) - {"level"}:
         fail("logging 存在未知字段")
+
+    override = character_card_override
+    if override is not None:
+        candidate = Path(override)
+        if not candidate.is_absolute():
+            raise ConfigurationError(f"--character-card 必须为绝对路径：{candidate}")
+        try:
+            override = candidate.resolve()
+        except (OSError, RuntimeError, ValueError):
+            raise ConfigurationError(f"--character-card 路径无效：{candidate}") from None
+        if not override.is_file():
+            raise ConfigurationError(f"--character-card 指向的文件不存在：{candidate}")
+
+    configured_card = None
+    character = raw.get("character")
+    if character is not None:
+        if not isinstance(character, dict):
+            fail("character 必须为表")
+        if set(character) - {"card"}:
+            fail("character 存在未知字段")
+        raw_card = character.get("card")
+        if not isinstance(raw_card, str) or not raw_card.strip():
+            fail("character.card 必须为非空字符串")
+        candidate = Path(raw_card)
+        if not candidate.is_absolute():
+            candidate = paths.config.parent / candidate
+        try:
+            configured_card = candidate.resolve()
+        except (OSError, RuntimeError, ValueError):
+            fail("character.card 路径无效")
+        # 命令行覆盖优先；被覆盖的配置卡只校验结构，不要求存在/可读。
+        if override is None and not configured_card.is_file():
+            fail("character.card 指向的文件不存在")
+
+    effective_card = override if override is not None else configured_card
 
     def required_string(table, key, section):
         value = table.get(key)
@@ -100,13 +139,14 @@ def load_config(paths: ServicePaths) -> ServiceConfig:
     if not isinstance(level, str) or level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
         fail("logging.level 无效")
     return ServiceConfig(
-        base_url,
-        name,
-        key,
-        float(timeout),
-        level,
-        context_window,
-        max_output_tokens,
+        base_url=base_url,
+        model=name,
+        api_key=key,
+        timeout_seconds=float(timeout),
+        log_level=level,
+        context_window=context_window,
+        max_output_tokens=max_output_tokens,
+        character_card=effective_card,
     )
 
 
