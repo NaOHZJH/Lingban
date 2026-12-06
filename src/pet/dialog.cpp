@@ -50,6 +50,34 @@ namespace
     int bubbleWidthPx = 0; // 输出气泡控件宽(含滚动条)
     int historyWidthPx = 0; // 历史气泡控件宽(约 40 个中文字, 含滚动条)
 
+    // GetDpiForWindow / GetSystemMetricsForDpi 最低 Windows 10 1607；动态加载，
+    // 让 pet.exe 在 Windows 8.1 上也能启动（Win7 仍受 Python/WinHTTP 限制）。
+    UINT windowDpi(HWND hwnd)
+    {
+        using GetDpiForWindowFn = UINT(WINAPI *)(HWND);
+        static const auto getDpi = reinterpret_cast<GetDpiForWindowFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+        if (getDpi != nullptr)
+        {
+            const UINT dpi = getDpi(hwnd);
+            if (dpi != 0)
+                return dpi;
+        }
+        HDC dc = GetDC(nullptr);
+        const UINT dpi = dc != nullptr ? static_cast<UINT>(GetDeviceCaps(dc, LOGPIXELSY)) : 96;
+        if (dc != nullptr)
+            ReleaseDC(nullptr, dc);
+        return dpi != 0 ? dpi : 96;
+    }
+
+    int metricForDpi(int index, UINT dpi)
+    {
+        using GetSystemMetricsForDpiFn = int(WINAPI *)(int, UINT);
+        static const auto metric = reinterpret_cast<GetSystemMetricsForDpiFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetSystemMetricsForDpi"));
+        return metric != nullptr ? metric(index, dpi) : GetSystemMetrics(index);
+    }
+
     // 系统 EDIT 类不带 CS_DBLCLKS, 按两次按下的时间/位移自行判定双击
     struct ClickTracker
     {
@@ -414,7 +442,7 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::wstring petName,
     if (petName.empty() == false)
         petNameText = std::move(petName);
     petWindow = glfwGetWin32Window(window);
-    const UINT dpi = GetDpiForWindow(petWindow);
+    const UINT dpi = windowDpi(petWindow);
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
     font = CreateFontW(-MulDiv(14, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -439,10 +467,10 @@ Dialog::Dialog(GLFWwindow *window, Log &logger, std::wstring petName,
     padPx = MulDiv(10, (int)dpi, 96);
     lineHeightPx = metrics.tmHeight;
     textWidthPx = glyph.cx * 20;
-    bubbleWidthPx = textWidthPx + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) + 6; // 滚动条 + 编辑控件内部边距
-    historyWidthPx = textWidthPx * 2 + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) + 6; // 大气泡约 40 个中文字宽
+    bubbleWidthPx = textWidthPx + metricForDpi(SM_CXVSCROLL, dpi) + 6; // 滚动条 + 编辑控件内部边距
+    historyWidthPx = textWidthPx * 2 + metricForDpi(SM_CXVSCROLL, dpi) + 6; // 大气泡约 40 个中文字宽
 
-    acrylic = transparencyEnabled();
+    acrylic = false; // 走 layered 分支；恢复磨砂时改回 transparencyEnabled()
 
     WNDCLASSEXW inputCls{};
     inputCls.cbSize = sizeof(inputCls);

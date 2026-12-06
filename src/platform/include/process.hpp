@@ -38,6 +38,8 @@ class Job
     Job(const Job &) = delete;
     Job &operator=(const Job &) = delete;
     bool assign(HANDLE process);
+    // 结束 Job 内全部进程（PyInstaller onefile 的父/子进程一起回收）。
+    bool terminate();
 
   private:
     HANDLE job = nullptr;

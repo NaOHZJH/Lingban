@@ -324,10 +324,10 @@ Release 产物为 `build/pet.exe` 与统一入口 `build/platform.exe`；Debug �
 
 ## 统一入口 platform（2026-12-03）
 
-`build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程都挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程。
+`build/platform.exe` 是正式入口：托盘图标 + 设置界面，并用 `CreateProcessW` 拉起 `ai_service` 与 `pet.exe`；两个子进程各自挂在带 `KILL_ON_JOB_CLOSE` 的 Job Object 上，platform 崩溃也不留孤儿进程；service 使用独立 Job，重启前整树回收 PyInstaller onefile 的父/子进程。platform 使用 `Local\LingbanPlatformInstance` 命名 Mutex 做单实例，第二个实例提示后退出；AI 服务异常退出时自动重启，最多 3 次（用户主动改配置后重新计数）。
 
 - 托盘右键菜单：`设置`、`退出`。退出时先向桌宠的全部顶层窗口投注册消息 `LingbanShutdown`（桌宠自行收尾，等 5 秒后兜底 `TerminateProcess`），再结束服务；桌宠按 Esc 退出会连带结束 platform。`pet.exe` 已不再带托盘，但仍能单独运行（无托盘，Esc 退出）。
-- 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商 DeepSeek / 自定义、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；仅切换形象不重启 AI 服务，并沿用原会话 ID。
+- 设置窗口使用原生 Win32 控件，分两组：AI 服务设置（提供商 DeepSeek / 自定义、模型、API Key；选“自定义”时接口地址可直接编辑）与桌宠设置（形象下拉框 + “添加桌宠文件夹”）。保存后只重启配置发生变化的子进程；切换形象会重启 AI 服务，内存会话不保留（用户已确认此行为），AI 配置变化也会重启后端。
 - 落盘：设置统一写 `<platform.exe 目录>\settings.conf`（TOML：`[model]` / `[logging]` 给 Python 服务，`[platform]` 存 `pet` 与 `pets`，只登记路径、不复制）；`api_key` 与 `api_key_env` 仍互斥，密钥只存在这里。platform 启动服务时用 `--config` 指向它。
 - 服务启动按顺序探测：`<platform.exe 目录>\ai_service.exe`（Release 构建产物，与 pet 同目录同方式拉起）→ `<仓库>\.venv\Scripts\pythonw.exe -m ai_service` → `py -3.13 -m ai_service`（自动补 `PYTHONPATH=<仓库>\src`）。端口取 `8000-8010` 中第一个可绑定的；桌宠扫描同一区间，服务晚到或重启后会自动接上。都不可用时只记日志，桌宠照常运行。
 - `pet.exe` 接受绝对角色目录参数（也兼容原来的 `assets/<名字>`）：角色目录下 `card.conf` 配动画节奏，`appearance/<动作>/*.png` 存逐帧素材；素材读取改用宽路径 + 内存解码，中文目录名可用。
@@ -364,7 +364,7 @@ curious = think    # neutral 不覆盖普通动作
 
 - 情绪动作在回复结束后播一轮（`actionMs`），期间不漫游；拖动/单击优先并打断。
 - `[emotions]` 只接受 `happy`/`sad`/`curious`，值大小写不敏感匹配 `appearance/<动作>`；未知动作给 Warning 并回退（同名动作 → `idle`）。
-- 合并顺序：内置默认 ← `<角色目录>/card.conf` ← `%LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf`；所有相对路径以角色目录为根。
+- 合并顺序：内置默认 ← `<角色目录>/card.conf` ← `%LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf`；所有相对路径以角色目录为根。用户覆盖首次创建时只生成注释模板，不复制 `card.conf` 的默认值，避免旧覆盖把后续 `card.conf` 更新（如 `steps`）永久盖住。
 - 诊断分级：语法/未知节/未知键/单字段非法 → Warning 并用默认值；`[meta].version` 高于当前版本 → Error，加载失败并保留上一份有效配置。
 - 热重载：pet 主循环约 1s 检查一次两份配置文件，成功则原子替换帧时长/插值设置；`bake` 与 `[window]` 变化需重启 pet 生效；失败保留旧配置并写日志/气泡提示。
 - `[animations].fps` 同时决定主循环轮询间隔 `min(20ms, 1000/fps)`（未配置 20ms，低帧率不会拖慢鼠标/点击采样）；每个 `[animations.<动作>].fps` 只影响该动作帧时长。
@@ -434,12 +434,11 @@ cmake --build build --target ai_service_package_pyinstaller
   settings.pending 在下次读取时触发恢复。恢复未成功时不会继续保存；
   请保留 .rollback 文件，成功恢复后自动清理。这是可恢复事务，不声称两份文件
   对外部读者同时原子可见，也不保证断电耐久性。
-- 仅修改素材列表无需重启；切换形象只重启 pet；AI 配置变化才重启后端。
-  更换形象会重建气泡界面，但后端仍保留原会话上下文。
+- 仅修改素材列表无需重启；切换形象会重启 pet 与 AI 服务，内存会话不保留；AI 配置变化也会重启后端。
 - C++ 日志位于 %LOCALAPPDATA%\DesktopPet\logs。
   动画素材目录只读；每个角色目录的用户覆盖位于
   %LOCALAPPDATA%\DesktopPet\animations\<路径标识>\card.conf。
-  首次使用复制角色自带的 card.conf，或生成默认配置；后续优先读取用户覆盖。
+  首次使用只生成注释模板，不复制角色自带的 card.conf；后续优先读取用户覆盖。
   移动素材目录会使用新的路径标识。
 - 验证：MSVC Debug 全量构建、CTest 5 组、配置占用失败/回滚/中断恢复、
   TOML 跨语言往返及无变化保存、动画配置不写素材目录。

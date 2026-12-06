@@ -77,6 +77,11 @@ bool Job::assign(HANDLE process)
     return job != nullptr && process != nullptr && AssignProcessToJobObject(job, process) != FALSE;
 }
 
+bool Job::terminate()
+{
+    return job != nullptr && TerminateJobObject(job, 1) != FALSE;
+}
+
 void postToWindows(unsigned long processId, UINT message)
 {
     struct Search
