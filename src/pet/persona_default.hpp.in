@@ -1,4 +1,0 @@
-#pragma once
-
-// 由 CMake 从 src/ai_service/resources/persona/default.md 生成；不要手改。
-inline constexpr char kDefaultPersonaPrompt[] = R"LB_PERSONA(@DESKTOP_PET_DEFAULT_PERSONA@)LB_PERSONA";
