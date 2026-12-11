@@ -6,6 +6,8 @@
 
   const canvasSize = 320;
   const frameMs = 100;
+  // 测试素材：assets/fish；恢复默认素材时改回 "default"。
+  const assetRoot = "/fish";
 
   onMount(() => {
     let disposed = false;
@@ -31,20 +33,24 @@
 
     const load = async () => {
       try {
-        const manifestResponse = await fetch("/default/frames.json");
+        const manifestResponse = await fetch(`${assetRoot}/frames.json`);
         if (!manifestResponse.ok) {
           throw new Error(`frames.json HTTP ${manifestResponse.status}`);
         }
         const manifest = (await manifestResponse.json()) as {
           actions: Record<string, string[]>;
         };
-        const frames = manifest.actions.idle;
-        if (!frames || frames.length === 0) {
-          throw new Error("没有 idle 帧");
+        // fish 这类素材没有 idle，按 rest → walk → drag 回退（与 C++ 客户端一致）。
+        const action = ["idle", "rest", "walk", "drag"].find(
+          (name) => (manifest.actions[name]?.length ?? 0) > 0,
+        );
+        if (!action) {
+          throw new Error("没有可用动作");
         }
+        const frames = manifest.actions[action];
 
         for (const frame of frames) {
-          const response = await fetch(`/default/appearance/idle/${frame}`);
+          const response = await fetch(`${assetRoot}/appearance/${action}/${frame}`);
           if (!response.ok) {
             throw new Error(`${frame} HTTP ${response.status}`);
           }

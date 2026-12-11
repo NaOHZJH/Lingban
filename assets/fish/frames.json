@@ -1,0 +1,54 @@
+{
+  "actions": {
+    "drag": [
+      "frame-01.png",
+      "frame-02.png",
+      "frame-03.png",
+      "frame-04.png",
+      "frame-05.png",
+      "frame-06.png",
+      "frame-07.png",
+      "frame-08.png"
+    ],
+    "eat": [
+      "frame-01.png",
+      "frame-02.png",
+      "frame-03.png",
+      "frame-04.png",
+      "frame-05.png",
+      "frame-06.png",
+      "frame-07.png",
+      "frame-08.png"
+    ],
+    "rest": [
+      "frame-01.png",
+      "frame-02.png",
+      "frame-03.png",
+      "frame-04.png",
+      "frame-05.png",
+      "frame-06.png",
+      "frame-07.png",
+      "frame-08.png"
+    ],
+    "think": [
+      "frame-01.png",
+      "frame-02.png",
+      "frame-03.png",
+      "frame-04.png",
+      "frame-05.png",
+      "frame-06.png",
+      "frame-07.png",
+      "frame-08.png"
+    ],
+    "walk": [
+      "frame-01.png",
+      "frame-02.png",
+      "frame-03.png",
+      "frame-04.png",
+      "frame-05.png",
+      "frame-06.png",
+      "frame-07.png",
+      "frame-08.png"
+    ]
+  }
+}
