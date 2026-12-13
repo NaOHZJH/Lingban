@@ -1,16 +1,20 @@
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, mpsc};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
+use process_wrap::std::{ChildWrapper, CommandWrap, KillOnDrop};
+use reqwest::blocking::Client;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_shell::{
-    process::{CommandChild, CommandEvent},
-    ShellExt,
-};
+use tauri_plugin_shell::ShellExt;
+
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ServiceStatusSnapshot {
@@ -31,10 +35,13 @@ impl Default for ServiceStatusSnapshot {
 
 #[derive(Default)]
 pub struct ServiceState {
-    pub port: AtomicU16,
-    pub status: Mutex<ServiceStatusSnapshot>,
-    pub child: Mutex<Option<CommandChild>>,
-    pub stopping: AtomicBool,
+    status: Mutex<ServiceStatusSnapshot>,
+    worker: Mutex<Option<Worker>>,
+}
+
+struct Worker {
+    stop: mpsc::Sender<Instant>,
+    thread: JoinHandle<()>,
 }
 
 /// 用户数据目录（D1）：macOS 使用 ~/Library/Application Support/Lingban。
@@ -42,12 +49,12 @@ pub fn user_data_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").unwrap_or_default();
-        return PathBuf::from(home).join("Library/Application Support/Lingban");
+        PathBuf::from(home).join("Library/Application Support/Lingban")
     }
     #[cfg(target_os = "windows")]
     {
         let local = std::env::var_os("LOCALAPPDATA").unwrap_or_default();
-        return PathBuf::from(local).join("Lingban");
+        PathBuf::from(local).join("Lingban")
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -56,12 +63,7 @@ pub fn user_data_dir() -> PathBuf {
     }
 }
 
-fn set_status(
-    app: &AppHandle,
-    state: &str,
-    port: Option<u16>,
-    message: Option<String>,
-) {
+fn set_status(app: &AppHandle, state: &str, port: Option<u16>, message: Option<String>) {
     let snapshot = ServiceStatusSnapshot {
         state: state.to_string(),
         port,
@@ -93,207 +95,176 @@ level = "INFO"
     )
 }
 
-/// 启动 AI 服务 sidecar。失败时通过 service-status 事件报告，不阻塞 Tauri 启动。
-pub fn start(app: AppHandle) {
-    let service = app.state::<ServiceState>();
-    if service.child.lock().map(|child| child.is_some()).unwrap_or(false) {
-        return;
-    }
-    service.stopping.store(false, Ordering::SeqCst);
-    set_status(&app, "starting", None, None);
-
+fn service_command(app: &AppHandle) -> Result<Command, String> {
     let data_dir = user_data_dir();
-    if let Err(error) = fs::create_dir_all(&data_dir) {
-        set_status(
-            &app,
-            "failed",
-            None,
-            Some(format!("无法创建数据目录 {}: {error}", data_dir.display())),
-        );
-        return;
-    }
-
+    fs::create_dir_all(&data_dir).map_err(|e| format!("无法创建数据目录: {e}"))?;
     let settings = data_dir.join("settings.conf");
     let (config, mock) = if settings.exists() {
         (settings, false)
     } else if cfg!(debug_assertions) {
-        let dev_config = data_dir.join("dev-settings.conf");
-        if let Err(error) = write_dev_config(&dev_config) {
-            set_status(
-                &app,
-                "failed",
-                None,
-                Some(format!("无法写入开发配置 {}: {error}", dev_config.display())),
-            );
-            return;
-        }
-        (dev_config, true)
+        let dev = data_dir.join("dev-settings.conf");
+        write_dev_config(&dev).map_err(|e| format!("无法写入开发配置: {e}"))?;
+        (dev, true)
     } else {
-        set_status(
-            &app,
-            "failed",
-            None,
-            Some(format!("缺少配置文件 {}", settings.display())),
-        );
-        return;
+        return Err("缺少 settings.conf".into());
     };
 
-    let listener = match TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) => {
-            set_status(&app, "failed", None, Some(format!("无法选择端口: {error}")));
-            return;
-        }
-    };
-    let port = match listener.local_addr() {
-        Ok(address) => address.port(),
-        Err(error) => {
-            set_status(&app, "failed", None, Some(format!("无法读取端口: {error}")));
-            return;
-        }
-    };
-    drop(listener);
-
-    let port_text = port.to_string();
-    let config_text = config.to_string_lossy().to_string();
-    let data_text = data_dir.to_string_lossy().to_string();
-
-    let mut command = match app.shell().sidecar("ai_service") {
-        Ok(command) => command,
-        Err(error) => {
-            set_status(&app, "failed", Some(port), Some(format!("sidecar 不可用: {error}")));
-            return;
-        }
-    };
-    command = command.args([
-        "--port",
-        port_text.as_str(),
-        "--config",
-        config_text.as_str(),
-        "--data-dir",
-        data_text.as_str(),
-    ]);
+    let mut command: Command = app
+        .shell()
+        .sidecar("ai_service")
+        .map_err(|e| format!("sidecar 不可用: {e}"))?
+        .into();
+    command
+        .arg("--config")
+        .arg(config)
+        .arg("--data-dir")
+        .arg(data_dir);
     if mock {
-        command = command.arg("--mock");
+        command.arg("--mock");
     }
-
-    let (mut rx, child) = match command.spawn() {
-        Ok(value) => value,
-        Err(error) => {
-            set_status(&app, "failed", Some(port), Some(format!("启动 sidecar 失败: {error}")));
-            return;
-        }
-    };
-
-    {
-        let mut slot = match service.child.lock() {
-            Ok(slot) => slot,
-            Err(_) => {
-                set_status(&app, "failed", Some(port), Some("sidecar 状态锁不可用".into()));
-                return;
-            }
-        };
-        *slot = Some(child);
-    }
-    service.port.store(port, Ordering::SeqCst);
-    set_status(&app, "starting", Some(port), None);
-
-    let event_app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            match event {
-                CommandEvent::Stdout(bytes) => {
-                    eprintln!("[ai_service] {}", String::from_utf8_lossy(&bytes));
-                }
-                CommandEvent::Stderr(bytes) => {
-                    eprintln!("[ai_service:err] {}", String::from_utf8_lossy(&bytes));
-                }
-                CommandEvent::Terminated(payload) => {
-                    eprintln!("[ai_service] terminated: {payload:?}");
-                    let service = event_app.state::<ServiceState>();
-                    if let Ok(mut child) = service.child.lock() {
-                        *child = None;
-                    }
-                    if !service.stopping.load(Ordering::SeqCst) {
-                        set_status(
-                            &event_app,
-                            "stopped",
-                            Some(port),
-                            Some(format!("sidecar 已退出: {payload:?}")),
-                        );
-                    }
-                    break;
-                }
-                CommandEvent::Error(error) => {
-                    eprintln!("[ai_service:event] {error}");
-                }
-                _ => {}
-            }
-        }
-    });
-
-    let health_app = app.clone();
-    std::thread::spawn(move || {
-        let client = match reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(400))
-            .build()
-        {
-            Ok(client) => client,
-            Err(error) => {
-                set_status(&health_app, "failed", Some(port), Some(format!("HTTP 客户端不可用: {error}")));
-                return;
-            }
-        };
-        let url = format!("http://127.0.0.1:{port}/health");
-        for _ in 0..40 {
-            if client
-                .get(&url)
-                .send()
-                .map(|response| response.status().is_success())
-                .unwrap_or(false)
-            {
-                if !health_app.state::<ServiceState>().stopping.load(Ordering::SeqCst) {
-                    set_status(&health_app, "ready", Some(port), None);
-                }
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        set_status(
-            &health_app,
-            "failed",
-            Some(port),
-            Some("sidecar 健康检查超时".into()),
-        );
-    });
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    Ok(command)
 }
 
-/// 应用真正退出时调用：先请求优雅关闭，再等待/强制结束 sidecar。
-pub fn stop(app: &AppHandle) {
+fn spawn(app: &AppHandle) -> Result<(Box<dyn ChildWrapper>, u16), String> {
+    let mut command = service_command(app)?;
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("无法选择端口: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("无法读取端口: {e}"))?
+        .port();
+    command.arg("--port").arg(port.to_string());
+
+    // PyInstaller 单文件引导进程还会拉起 Python 子进程，必须一起托管。
+    let mut group = CommandWrap::from(command);
+    #[cfg(windows)]
+    {
+        use process_wrap::std::{CreationFlags, JobObject};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        group.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
+    }
+    #[cfg(unix)]
+    group.wrap(process_wrap::std::ProcessGroup::leader());
+    // Windows 上同时启用 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE，父进程崩溃也能回收。
+    group.wrap(KillOnDrop);
+    drop(listener);
+    let child = group
+        .spawn()
+        .map_err(|e| format!("启动 sidecar 失败: {e}"))?;
+    Ok((child, port))
+}
+
+fn shutdown(client: &Client, child: &mut dyn ChildWrapper, port: u16, deadline: Instant) {
+    let url = format!("http://127.0.0.1:{port}/shutdown");
+    let mut accepted = false;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        // 窗口可能在服务开始监听前关闭，收到成功响应后只等待进程退出。
+        if !accepted {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            accepted = client
+                .post(&url)
+                .timeout(remaining.min(POLL))
+                .send()
+                .is_ok_and(|r| r.status().is_success());
+        }
+        thread::sleep(
+            Duration::from_millis(50).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+    eprintln!("[ai_service] 优雅退出超时，终止进程组");
+    if let Err(error) = child.kill() {
+        eprintln!("[ai_service] 终止进程组失败: {error}");
+    }
+}
+
+// 启动、探活和退出在同一线程串行处理，旧实例不会覆盖新实例的状态。
+fn run_service(
+    app: &AppHandle,
+    client: &Client,
+    stop: &mpsc::Receiver<Instant>,
+) -> Result<(), String> {
+    set_status(app, "starting", None, None);
+    let (mut child, port) = spawn(app)?;
+    set_status(app, "starting", Some(port), None);
+    let health = format!("http://127.0.0.1:{port}/health");
+    let deadline = Instant::now() + START_TIMEOUT;
+    let mut ready = false;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| format!("无法检查 sidecar: {e}"))?
+        {
+            return Err(format!("sidecar 已退出: {status}"));
+        }
+        if !ready {
+            if Instant::now() >= deadline {
+                return Err("sidecar 健康检查超时".into());
+            }
+            if client
+                .get(&health)
+                .send()
+                .is_ok_and(|r| r.status().is_success())
+            {
+                ready = true;
+                set_status(app, "ready", Some(port), None);
+            }
+        }
+        match stop.recv_timeout(POLL) {
+            Ok(deadline) => {
+                shutdown(client, child.as_mut(), port, deadline);
+                return Ok(());
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+fn supervise(app: &AppHandle, stop: mpsc::Receiver<Instant>) -> Result<(), String> {
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_millis(400))
+        .build()
+        .map_err(|e| format!("HTTP 客户端不可用: {e}"))?;
+    run_service(app, &client, &stop)
+}
+
+pub fn start(app: AppHandle) {
     let service = app.state::<ServiceState>();
-    if service.stopping.swap(true, Ordering::SeqCst) {
+    let mut worker = service.worker.lock().unwrap();
+    if worker.is_some() {
         return;
     }
-
-    let port = service.port.load(Ordering::SeqCst);
-    if port != 0 {
-        if let Ok(client) = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(1))
-            .build()
-        {
-            let _ = client
-                .post(format!("http://127.0.0.1:{port}/shutdown"))
-                .send();
+    let (stop, rx) = mpsc::channel();
+    let handle = app.clone();
+    let thread = thread::spawn(move || {
+        if let Err(error) = supervise(&handle, rx) {
+            eprintln!("[ai_service] {error}");
+            set_status(&handle, "failed", None, Some(error));
         }
-        std::thread::sleep(Duration::from_millis(1500));
-    }
+    });
+    *worker = Some(Worker { stop, thread });
+}
 
-    if let Ok(mut child) = service.child.lock() {
-        if let Some(child) = child.take() {
-            let _ = child.kill();
+pub fn stop(app: &AppHandle) {
+    let service = app.state::<ServiceState>();
+    let worker = service.worker.lock().unwrap().take();
+    if let Some(worker) = worker {
+        let _ = worker.stop.send(Instant::now() + STOP_TIMEOUT);
+        if worker.thread.join().is_err() {
+            eprintln!("[ai_service] 监控线程异常退出");
         }
+        set_status(app, "stopped", None, None);
     }
-    set_status(app, "stopped", if port == 0 { None } else { Some(port) }, None);
 }
 
 pub fn snapshot(app: &AppHandle) -> ServiceStatusSnapshot {
