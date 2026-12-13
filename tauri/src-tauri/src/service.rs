@@ -186,14 +186,13 @@ fn shutdown(client: &Client, child: &mut dyn ChildWrapper, port: u16, deadline: 
 }
 
 // 启动、探活和退出在同一线程串行处理，旧实例不会覆盖新实例的状态。
-fn run_service(
+fn monitor(
     app: &AppHandle,
     client: &Client,
     stop: &mpsc::Receiver<Instant>,
+    child: &mut dyn ChildWrapper,
+    port: u16,
 ) -> Result<(), String> {
-    set_status(app, "starting", None, None);
-    let (mut child, port) = spawn(app)?;
-    set_status(app, "starting", Some(port), None);
     let health = format!("http://127.0.0.1:{port}/health");
     let deadline = Instant::now() + START_TIMEOUT;
     let mut ready = false;
@@ -219,12 +218,31 @@ fn run_service(
         }
         match stop.recv_timeout(POLL) {
             Ok(deadline) => {
-                shutdown(client, child.as_mut(), port, deadline);
+                shutdown(client, child, port, deadline);
                 return Ok(());
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+const RESTART_DELAYS: [u64; 3] = [1, 2, 4];
+const STABLE_TIME: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct RestartPolicy {
+    attempts: usize,
+}
+
+impl RestartPolicy {
+    fn next_delay(&mut self, uptime: Duration) -> Option<Duration> {
+        if uptime >= STABLE_TIME {
+            self.attempts = 0;
+        }
+        let seconds = *RESTART_DELAYS.get(self.attempts)?;
+        self.attempts += 1;
+        Some(Duration::from_secs(seconds))
     }
 }
 
@@ -235,7 +253,36 @@ fn supervise(app: &AppHandle, stop: mpsc::Receiver<Instant>) -> Result<(), Strin
         .timeout(Duration::from_millis(400))
         .build()
         .map_err(|e| format!("HTTP 客户端不可用: {e}"))?;
-    run_service(app, &client, &stop)
+    let mut policy = RestartPolicy::default();
+    while matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        set_status(app, "starting", None, None);
+        let (mut child, port) = spawn(app)?;
+        set_status(app, "starting", Some(port), None);
+        let started = Instant::now();
+        let failure = match monitor(app, &client, &stop, child.as_mut(), port) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        // 等旧进程树释放后再进入退避期，退出请求可以立即中断等待。
+        drop(child);
+        let Some(delay) = policy.next_delay(started.elapsed()) else {
+            return Err(format!("{failure}，已达到连续重启上限"));
+        };
+        let message = format!(
+            "{failure}，{} 秒后重启（第 {} 次）",
+            delay.as_secs(),
+            policy.attempts
+        );
+        eprintln!("[ai_service] {message}");
+        set_status(app, "restarting", None, Some(message));
+        if !matches!(
+            stop.recv_timeout(delay),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub fn start(app: AppHandle) {
@@ -273,4 +320,34 @@ pub fn snapshot(app: &AppHandle) -> ServiceStatusSnapshot {
         .lock()
         .map(|status| status.clone())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rapid_failures_exhaust_the_restart_budget() {
+        let mut policy = RestartPolicy::default();
+        let mut next = || {
+            policy
+                .next_delay(Duration::from_secs(1))
+                .map(|d| d.as_secs())
+        };
+        assert_eq!(
+            [next(), next(), next(), next()],
+            [Some(1), Some(2), Some(4), None]
+        );
+    }
+
+    #[test]
+    fn stable_run_resets_the_restart_budget() {
+        let mut policy = RestartPolicy::default();
+        policy.next_delay(Duration::ZERO);
+        assert_eq!(
+            policy.next_delay(STABLE_TIME - Duration::from_secs(1)),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(policy.next_delay(STABLE_TIME), Some(Duration::from_secs(1)));
+    }
 }

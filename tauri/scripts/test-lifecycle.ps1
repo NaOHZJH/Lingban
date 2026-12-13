@@ -78,6 +78,30 @@ try {
 
     $app = Start-TestClient
     Wait-TestReady
+    foreach ($attempt in 1..4) {
+        $old = @(Get-TestService)
+        # Stop the Python worker, leaving its PyInstaller launcher to report the exit.
+        $worker = Get-CimInstance Win32_Process -Filter "Name='ai_service.exe'" |
+            Where-Object { $_.ExecutablePath -eq $service -and $_.ParentProcessId -in $old.Id }
+        if (@($worker).Count -ne 1) { throw 'Expected one Python worker' }
+        ($old | Where-Object { $_.Id -eq $worker.ProcessId }).Kill()
+        Wait-TestCondition { -not ($old | Where-Object { -not $_.HasExited }) } 'old service exit'
+        if ($attempt -le 3) { Wait-TestReady }
+    }
+    Start-Sleep -Seconds 6
+    if ($app.HasExited -or (Get-TestService)) { throw 'Unexpected state after restart limit' }
+    Close-TestClient $app
+    Write-Host 'PASS three recoveries and restart limit'
+
+    $app = Start-TestClient
+    Wait-TestReady
+    $null = Invoke-RestMethod "http://127.0.0.1:$port/shutdown" -Method Post -NoProxy -TimeoutSec 2
+    Wait-TestCondition { -not (Get-TestService) } 'service exit before restart'
+    Close-TestClient $app
+    Write-Host 'PASS close during restart backoff'
+
+    $app = Start-TestClient
+    Wait-TestReady
     $app.Kill()
     Wait-TestCondition { -not (Get-TestService) } 'Job Object cleanup after crash' 5
     Write-Host 'PASS unexpected client exit'
