@@ -78,6 +78,19 @@ try {
 
     $app = Start-TestClient
     Wait-TestReady
+    $oldIds = @(Get-TestService | Select-Object -ExpandProperty Id | Sort-Object)
+    $duplicate = Start-TestClient
+    if (-not $duplicate.WaitForExit(6000) -or $duplicate.ExitCode -ne 0) {
+        throw 'The second instance did not exit cleanly'
+    }
+    $newIds = @(Get-TestService | Select-Object -ExpandProperty Id | Sort-Object)
+    if ($app.HasExited -or (Compare-Object $oldIds $newIds)) { throw 'The first service changed' }
+    Wait-TestReady
+    Close-TestClient $app
+    Write-Host 'PASS second launch preserved the first window and service'
+
+    $app = Start-TestClient
+    Wait-TestReady
     foreach ($attempt in 1..4) {
         $old = @(Get-TestService)
         # Stop the Python worker, leaving its PyInstaller launcher to report the exit.
