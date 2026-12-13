@@ -145,10 +145,9 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
 
 ## 7. 当前阶段
 
-- 当前处于 Phase 0（技术验证）。
-- 已验证：透明桌宠窗口、点击穿透、窗口基础交互、Python 138 项测试、sidecar 单文件及 Tauri 托管启动/健康检查。
-- 待完成：正常关窗退出的 sidecar 清理手测、自动重启/单实例、Windows 构建与每功能同步验证。
-- 详细任务、验收门槛和待办见 `../claude_cache/Tauri_plan.md`。
+- Phase 0 已完成跨平台打包入口、sidecar 进程组托管、有限次数自动重启和应用单实例。验收范围与命令见 `tauri/README.md`。
+- Windows 生命周期回归使用 PowerShell 7，在 `tauri/` 完成调试无打包构建后运行 `.\scripts\test-lifecycle.ps1`。覆盖正常关窗、启动中关窗、重复启动、服务异常恢复与上限、退避中关窗和主进程崩溃。
+- 下一步开发桌宠交互。当前窗口播放默认 idle 动画，拖拽、点击穿透和动作切换需要在当前分支实现并验证。
 
 ## 8. Claude Code 调用授权
 
