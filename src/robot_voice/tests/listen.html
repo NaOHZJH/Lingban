@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>灵伴 · 拟声盲听</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f3f1;color:#193e37;font:16px/1.65 system-ui,sans-serif}
+main{max-width:680px;margin:6vh auto;padding:24px}header{font-weight:bold;letter-spacing:3px}
+section{padding:clamp(16px,5vw,36px);background:white;border-radius:20px;margin-top:24px}
+h1{font-size:26px;margin:12px 0}p,small{color:#4a665e}button,textarea{font:inherit;border:1px solid #c5d6cf;border-radius:10px;padding:10px 16px}
+button{color:inherit;background:#f6faf8;cursor:pointer;margin:4px}button:hover{background:#d7eee3}
+.primary{color:white;background:#196859}.primary:hover{background:#145244}progress{width:100%;accent-color:#196859}
+textarea{width:100%}#answers{margin:18px 0}button:disabled{opacity:.55;cursor:default}
+</style>
+<main><header>LINGBAN　/　灵伴声音实验</header>
+<section id="home"><small>离线试听 · 无需联网</small><h1>你能听出它在怎么说吗？</h1>
+<p>每组 40 题，依次辨认四声、重读音节和语种。每题可重播，答完才显示参数组和得分。建议从较低音量开始。</p>
+<button class="primary" id="start">完整文本合成 · 40 题</button>
+<button id="compare">三组参数盲测 · 3 × 40 题</button>
+<p>三组盲测采用手工标注音节，随机排列参数组。每组结束后可休息，全部完成后统一揭晓。刷新页面会清空记录。</p></section>
+<section id="quiz" hidden><small id="count"></small><progress max="40" id="bar"></progress>
+<h1 id="prompt"></h1><button id="play" class="primary">▶ 播放</button>
+<div id="answers"></div><small id="status"></small></section>
+<section hidden id="review"><h1>连读与音色</h1><p>试听以下片段，记录音节边界、混排停顿、机械感和刺耳位置。</p>
+<div id="clips"></div><p><textarea id="notes" rows="3" placeholder="可选，记录试听意见与设备"></textarea></p>
+<button id="next" class="primary">继续</button></section>
+<section hidden id="results"><h1>听辨结果</h1><div id="scores"></div>
+<p>首轮参考目标为四声 16/20、重音 8/10、语种 8/10。导出文件包含每题用例、回答、正确答案和试听意见。</p>
+<button id="save" class="primary">导出记录 JSON</button><button onclick="location.reload()">重新开始</button></section>
+</main>
+<script>
+const data=/*DATA*/null;
+const el=id=>document.getElementById(id);
+const player=new Audio();
+function shuffle(items){
+  for(let i=items.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [items[i],items[j]]=[items[j],items[i]];
+  }
+  return items;
+}
+let groups,group,queue,record;
+const results=[];
+const labels={'四声':['阴平','阳平','上声','去声'],'重音':['第 1 音节','第 2 音节','第 3 音节','第 4 音节'],'语种':['中文','英文']};
+const prompts={'四声':'这个音节是哪一声？','重音':'哪个音节读得最重？','语种':'这段听起来像哪种语言？'};
+function play(key){
+  player.pause();
+  player.src='data:audio/wav;base64,'+data.audio[group][key];
+  return player.play();
+}
+function begin(order){
+  groups=order;el('home').hidden=true;round();
+}
+function round(){
+  group=groups[results.length];
+  record={group,answers:[]};
+  queue=Object.keys(labels).flatMap(type=>shuffle(data.questions.filter(q=>q[0]===type)));
+  el('quiz').hidden=false;question();
+}
+function question(){
+  const [type,key,correct]=queue[record.answers.length];
+  el('count').textContent='第 '+(results.length+1)+' / '+groups.length+' 组　·　'+type+'　'+(record.answers.length+1)+' / 40';
+  el('bar').value=record.answers.length;
+  el('prompt').textContent=prompts[type];
+  el('status').textContent='点击播放后选择答案。';
+  el('answers').replaceChildren();
+  el('play').textContent='▶ 播放';
+  el('play').onclick=async()=>{
+    try{
+      await play(key);
+      el('play').textContent='▶ 重播';
+      el('status').textContent='';
+      for(const b of el('answers').children)b.disabled=false;
+    }catch{el('status').textContent='播放中断，请重试。'}
+  };
+  labels[type].forEach((label,i)=>{
+    const b=document.createElement('button');b.textContent=label;b.disabled=true;
+    b.onclick=()=>{
+      player.pause();
+      record.answers.push({type,key,text:data.cases[key],answer:i+1,correct});
+      if(record.answers.length<40)question();else review();
+    };
+    el('answers').append(b);
+  });
+}
+function review(){
+  el('quiz').hidden=true;el('review').hidden=false;el('clips').replaceChildren();
+  const clips={...data.extras};
+  if(group!=='M6')Object.assign(clips,{lowhigh:'重音对照一',highlow:'重音对照二'});
+  for(const [key,name] of Object.entries(clips)){
+    const b=document.createElement('button');b.textContent='▶ '+name;
+    b.onclick=()=>play(key);el('clips').append(b);
+  }
+  el('next').textContent=results.length+1===groups.length?'查看结果':'下一组';
+}
+el('next').onclick=()=>{
+  player.pause();record.notes=el('notes').value;el('notes').value='';
+  results.push(record);el('review').hidden=true;
+  if(results.length<groups.length)return round();
+  el('results').hidden=false;
+  for(const r of results){
+    const row=document.createElement('p');
+    row.textContent=r.group+'　'+Object.keys(labels).map(t=>{
+      const a=r.answers.filter(v=>v.type===t);
+      return t+' '+a.filter(v=>v.correct===v.answer).length+'/'+a.length;
+    }).join('　');
+    el('scores').append(row);
+  }
+};
+el('save').onclick=()=>{
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(results,null,2)],{type:'application/json'}));
+  link.download='lingban-listening.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+el('start').onclick=()=>begin(['M6']);
+el('compare').onclick=()=>begin(shuffle(['A','B','C']));
+</script></html>
