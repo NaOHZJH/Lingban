@@ -95,6 +95,42 @@ level = "INFO"
     )
 }
 
+// 仅 tauri dev 使用当前检出目录，打包构建（包括 --debug）不依赖开发机。
+#[cfg(all(dev, debug_assertions))]
+fn source_command(root: &Path) -> Option<Command> {
+    let python = root.join(if cfg!(windows) {
+        ".venv/Scripts/python.exe"
+    } else {
+        ".venv/bin/python"
+    });
+    let src = root.join("src");
+    if !python.is_file() || !src.join("ai_service/__main__.py").is_file() {
+        return None;
+    }
+    let mut command = Command::new(python);
+    // 忽略外部 PYTHONPATH 和用户 site-packages，优先导入本次检出的源码。
+    command
+        .current_dir(src)
+        .args(["-E", "-s", "-m", "ai_service"]);
+    Some(command)
+}
+
+fn launcher(app: &AppHandle) -> Result<Command, String> {
+    #[cfg(all(dev, debug_assertions))]
+    if std::env::var("LINGBAN_DEV_SIDECAR").as_deref() != Ok("packaged") {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        if let Some(command) = source_command(&root) {
+            eprintln!("[ai_service] 开发模式：使用 .venv 和本地源码");
+            return Ok(command);
+        }
+        eprintln!("[ai_service] 缺少项目虚拟环境或源码，使用单文件 sidecar");
+    }
+    app.shell()
+        .sidecar("ai_service")
+        .map(Into::into)
+        .map_err(|e| format!("sidecar 不可用: {e}"))
+}
+
 fn service_command(app: &AppHandle) -> Result<Command, String> {
     let data_dir = user_data_dir();
     fs::create_dir_all(&data_dir).map_err(|e| format!("无法创建数据目录: {e}"))?;
@@ -109,11 +145,7 @@ fn service_command(app: &AppHandle) -> Result<Command, String> {
         return Err("缺少 settings.conf".into());
     };
 
-    let mut command: Command = app
-        .shell()
-        .sidecar("ai_service")
-        .map_err(|e| format!("sidecar 不可用: {e}"))?
-        .into();
+    let mut command = launcher(app)?;
     command
         .arg("--config")
         .arg(config)
@@ -194,7 +226,8 @@ fn monitor(
     port: u16,
 ) -> Result<(), String> {
     let health = format!("http://127.0.0.1:{port}/health");
-    let deadline = Instant::now() + START_TIMEOUT;
+    let started = Instant::now();
+    let deadline = started + START_TIMEOUT;
     let mut ready = false;
     loop {
         if let Some(status) = child
@@ -213,6 +246,11 @@ fn monitor(
                 .is_ok_and(|r| r.status().is_success())
             {
                 ready = true;
+                #[cfg(debug_assertions)]
+                eprintln!(
+                    "[ai_service] 健康检查通过，耗时 {} ms",
+                    started.elapsed().as_millis()
+                );
                 set_status(app, "ready", Some(port), None);
             }
         }
