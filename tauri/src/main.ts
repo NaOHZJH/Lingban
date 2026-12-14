@@ -1,5 +1,7 @@
 import { mount } from "svelte";
-import App from "./App.svelte";
+const App = location.search === "?chat"
+  ? (await import("./Chat.svelte")).default
+  : (await import("./App.svelte")).default;
 
 const target = document.getElementById("app");
 if (target === null) {

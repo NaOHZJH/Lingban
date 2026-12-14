@@ -23,7 +23,32 @@
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "shadow": false,
+        "focus": false
+      },
+      {
+        "label": "overlays",
+        "url": "index.html?chat",
+        "title": "灵伴对话",
+        "width": 320,
+        "height": 170,
+        "create": false,
+        "visible": false,
+        "focus": false,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
         "shadow": false
+      },
+      {
+        "label": "settings",
+        "url": "index.html",
+        "title": "灵伴 · 角色设置",
+        "create": false,
+        "visible": false,
+        "focus": false
       }
     ],
     "security": {

@@ -1,4 +1,6 @@
+mod chat;
 mod service;
+mod windows;
 
 use tauri::Manager;
 
@@ -26,8 +28,20 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
+        .on_menu_event(windows::menu_event)
+        .on_window_event(windows::on_event)
+        .manage(chat::Chat::default())
         .manage(service::ServiceState::default())
-        .invoke_handler(tauri::generate_handler![greet, service_status])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            service_status,
+            chat::send_chat,
+            chat::cancel_chat,
+            windows::pet_menu,
+            windows::cursor,
+            windows::passthrough,
+            windows::show_chat
+        ])
         .setup(|app| {
             service::start(app.handle().clone());
             Ok(())
