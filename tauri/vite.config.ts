@@ -1,8 +1,18 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { catalog } from "./src/lib/renderer/catalog.ts";
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
-// https://vite.dev/config/
+const assets = fileURLToPath(new URL("../assets/", import.meta.url));
+const entries = readdirSync(assets, { withFileTypes: true })
+  .filter(dir => dir.isDirectory())
+  .flatMap(dir => readdirSync(join(assets, dir.name), { withFileTypes: true })
+    .filter(file => file.isFile()).map(file => dir.name + "/" + file.name));
+
 export default defineConfig({
+  define: { __CHARACTERS__: JSON.stringify(catalog(entries)) },
   plugins: [svelte()],
   // Keep the terminal readable when Rust reports errors.
   clearScreen: false,

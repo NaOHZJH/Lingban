@@ -1,6 +1,17 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
 
+  import { onMount } from "svelte";
+  import { listen, emitTo } from "@tauri-apps/api/event";
+  import { characters, type Status } from "./lib/renderer/types";
+
+  let status = $state<Status>({ id: "", loading: true, error: "" });
+  onMount(() => {
+    const subscription = listen<Status>("character-status", e => status = e.payload);
+    void subscription.then(() => emitTo("pet", "query-character"));
+    return () => void subscription.then(stop => stop());
+  });
+
   let name = $state("");
   let message = $state("");
 
@@ -12,7 +23,18 @@
 
 <main class="container">
   <h1>灵伴 Lingban</h1>
-  <p>Tauri 2 + Svelte 5 + TypeScript 脚手架已就绪。</p>
+  <h2>桌宠角色</h2>
+  <div class="characters">
+    {#each characters as item}
+      <button disabled={status.loading || status.id === item.id}
+        onclick={() => emitTo("pet", "select-character", item.id)}>
+        {item.label}{item.id === status.id ? "（当前）" : ""}
+      </button>
+    {/each}
+  </div>
+  {#if status.loading}<p>正在加载角色…</p>{/if}
+  {#if status.error}<p role="alert">{status.error}</p>{/if}
+  <h2>IPC 验证</h2>
 
   <form class="row" onsubmit={greet}>
     <input placeholder="输入名字" bind:value={name} />
@@ -43,6 +65,9 @@
     margin: 0 0 12px;
     font-size: 28px;
   }
+
+  .characters { display: flex; gap: 8px; flex-wrap: wrap; }
+  [role="alert"] { color: #a52238; overflow-wrap: anywhere; }
 
   .row {
     display: flex;

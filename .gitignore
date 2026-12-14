@@ -107,3 +107,7 @@ Desktop.ini
 
 # Legacy root client workspace
 /client/
+
+# Local Cubism Web Core and private test models
+/assets/_runtime/
+/assets/local-live2d/

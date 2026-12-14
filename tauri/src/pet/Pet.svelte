@@ -1,120 +1,170 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { emitTo, listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { Player } from "../lib/renderer/player";
+  import { characters, selectionKey, size, type Emotion, type Status } from "../lib/renderer/types";
 
-  let canvas: HTMLCanvasElement | undefined = $state();
+  let host: HTMLDivElement;
   let error = $state("");
-
-  const canvasSize = 320;
-  const frameMs = 100;
-  // 测试素材：assets/fish；恢复默认素材时改回 "default"。
-  const assetRoot = "/fish";
 
   onMount(() => {
     let disposed = false;
-    let raf = 0;
-    const bitmaps: ImageBitmap[] = [];
+    let poll = 0;
+    let press: PointerEvent | undefined;
+    let ignore = false;
+    let outside = false;
+    let single = 0;
+    let dragging = false;
+    const player = new Player(host, reason => {
+      const current = characters.find(item => item.id === status.id);
+      const fallback = characters.find(item => item.kind === "sprite");
+      if (current?.kind === "live2d" && fallback && !status.loading) {
+        void select(fallback.id).then(() => fail(reason));
+      } else fail(reason);
+    });
+    const status: Status = { id: "", loading: false, error: "" };
 
-    const draw = (bitmap: ImageBitmap) => {
-      if (!canvas) return;
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      context.clearRect(0, 0, canvas.width, canvas.height);
-      const scale = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
-      const width = bitmap.width * scale;
-      const height = bitmap.height * scale;
-      context.drawImage(
-        bitmap,
-        (canvas.width - width) / 2,
-        (canvas.height - height) / 2,
-        width,
-        height,
-      );
-    };
+    function report() {
+      if (!disposed) void emitTo("settings", "character-status", status).catch(() => {});
+    }
 
-    const load = async () => {
+    function fail(reason: unknown) {
+      if (disposed) return;
+      status.error = String(reason);
+      if (!player.current) error = status.error;
+      console.warn(reason);
+      report();
+    }
+
+    async function select(id: string) {
+      const entry = characters.find(item => item.id === id);
+      if (!entry || disposed || status.loading) return;
+      status.loading = true;
+      status.error = "";
+      report();
       try {
-        const manifestResponse = await fetch(`${assetRoot}/frames.json`);
-        if (!manifestResponse.ok) {
-          throw new Error(`frames.json HTTP ${manifestResponse.status}`);
-        }
-        const manifest = (await manifestResponse.json()) as {
-          actions: Record<string, string[]>;
-        };
-        // fish 这类素材没有 idle，按 rest → walk → drag 回退（与 C++ 客户端一致）。
-        const action = ["idle", "rest", "walk", "drag"].find(
-          (name) => (manifest.actions[name]?.length ?? 0) > 0,
-        );
-        if (!action) {
-          throw new Error("没有可用动作");
-        }
-        const frames = manifest.actions[action];
-
-        for (const frame of frames) {
-          const response = await fetch(`${assetRoot}/appearance/${action}/${frame}`);
-          if (!response.ok) {
-            throw new Error(`${frame} HTTP ${response.status}`);
-          }
-          bitmaps.push(await createImageBitmap(await response.blob()));
-        }
-
+        await player.select(entry);
         if (disposed) return;
-        let index = 0;
-        let last = performance.now();
-        const tick = (now: number) => {
-          if (disposed) return;
-          if (now - last >= frameMs) {
-            last = now;
-            index = (index + 1) % bitmaps.length;
-          }
-          draw(bitmaps[index]);
-          raf = requestAnimationFrame(tick);
-        };
-        draw(bitmaps[0]);
-        raf = requestAnimationFrame(tick);
+        error = "";
+        status.id = entry.id;
+        localStorage.setItem(selectionKey, entry.id);
       } catch (reason) {
-        error = reason instanceof Error ? reason.message : String(reason);
+        fail(reason);
+      } finally {
+        status.loading = false;
+        report();
       }
-    };
+    }
 
-    void load();
+    // 穿透后 WebView 无 mousemove，继续通过原生全局坐标恢复命中。
+    async function checkCursor() {
+      const [x, y] = await invoke<[number, number]>("cursor", { outside });
+      if (disposed) return;
+      const inside = x >= 0 && x < size && y >= 0 && y < size;
+      outside = !inside;
+      const renderer = player.current;
+      renderer?.focus(x, y);
+      const transparent = !press && !dragging && !!renderer && (!inside || !renderer.hitTest(x, y));
+      if (transparent !== ignore) {
+        await invoke("passthrough", { ignore: transparent });
+        ignore = transparent;
+      }
+      poll = window.setTimeout(() => void checkCursor().catch(fail), inside ? 24 : 1);
+    }
 
+    function down(event: PointerEvent) {
+      if (event.button !== 0) return;
+      press = event;
+      host.setPointerCapture(event.pointerId);
+    }
+
+    function move(event: PointerEvent) {
+      if (!press || !(event.buttons & 1)) return;
+      if (Math.hypot(event.screenX - press.screenX, event.screenY - press.screenY) < 4
+          && event.timeStamp - press.timeStamp < 250) return;
+      press = undefined;
+      dragging = true;
+      clearTimeout(single);
+      single = 0;
+      player.current?.play("drag");
+      void getCurrentWindow().startDragging().catch(fail).finally(() => dragging = false);
+    }
+
+    function up(event: PointerEvent) {
+      if (!press) return;
+      press = undefined;
+      if (single) {
+        clearTimeout(single);
+        single = 0;
+        void invoke("show_chat", { visible: true }).catch(fail);
+      } else {
+        const target = player.current;
+        single = window.setTimeout(() => {
+          single = 0;
+          if (target && target === player.current) target.play("click", event.clientX, event.clientY);
+        }, 280);
+      }
+    }
+
+    function cancel() { press = undefined; }
+    function menu(event: MouseEvent) {
+      event.preventDefault();
+      void invoke("pet_menu").catch(fail);
+    }
+
+    const subscriptions = [
+      listen<string>("select-character", e => void select(e.payload)),
+      listen("query-character", report),
+      listen<Emotion>("pet-emotion", e => player.current?.emotion(e.payload)),
+    ];
+
+    async function load() {
+      let saved: string | null = null;
+      try { saved = localStorage.getItem(selectionKey); } catch (e) { console.warn(e); }
+      const fish = "/fish/frames.json";
+      const preferred = characters.find(item => item.id === saved)?.id ?? fish;
+      await select(preferred);
+      if (!player.current) {
+        const reason = status.error;
+        for (const item of characters) {
+          if (item.id !== preferred && item.kind === "sprite") await select(item.id);
+          if (player.current) break;
+        }
+        if (reason) { status.error = reason; report(); }
+      }
+      if (!player.current) throw Error(status.error || "未找到角色素材");
+    }
+
+    host.addEventListener("pointerdown", down);
+    host.addEventListener("pointermove", move);
+    host.addEventListener("pointerup", up);
+    host.addEventListener("pointercancel", cancel);
+    host.addEventListener("contextmenu", menu);
+    void load().catch(fail);
+    void checkCursor().catch(fail);
     return () => {
       disposed = true;
-      cancelAnimationFrame(raf);
-      for (const bitmap of bitmaps) bitmap.close();
+      clearTimeout(poll);
+      clearTimeout(single);
+      subscriptions.forEach(async sub => (await sub)());
+      host.removeEventListener("pointerdown", down);
+      host.removeEventListener("pointermove", move);
+      host.removeEventListener("pointerup", up);
+      host.removeEventListener("pointercancel", cancel);
+      host.removeEventListener("contextmenu", menu);
+      player.destroy();
     };
   });
 </script>
 
-<canvas bind:this={canvas} width={canvasSize} height={canvasSize}></canvas>
-
-{#if error}
-  <p class="error">素材加载失败：{error}</p>
-{/if}
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") void invoke("show_chat", {visible:false}); }} />
+<div bind:this={host}></div>
+{#if error}<p>{error}</p>{/if}
 
 <style>
-  :global(html, body) {
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: transparent;
-  }
-
-  canvas {
-    display: block;
-    width: 100vw;
-    height: 100vh;
-  }
-
-  .error {
-    position: fixed;
-    inset: 8px;
-    margin: 0;
-    padding: 8px;
-    border-radius: 8px;
-    background: rgb(255 255 255 / 85%);
-    color: #b00020;
-    font: 12px -apple-system, BlinkMacSystemFont, sans-serif;
-  }
+  :global(html, body) { margin: 0; overflow: hidden; background: transparent; user-select: none; }
+  div :global(canvas) { display: block; touch-action: none; }
+  p { position: fixed; inset: 8px; background: white; color: #b00020; pointer-events: none; }
 </style>
