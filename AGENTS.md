@@ -23,7 +23,7 @@ Tauri 客户端：
 
 - Tauri 2 + Rust；
 - Svelte 5 + Vite + TypeScript（SPA，不使用 SvelteKit SSR）；
-- 透明桌宠窗口、Canvas 动画；
+- 透明桌宠窗口，PNG 使用 Canvas 2D，Live2D 使用按需加载的 PixiJS 和 Cubism 4 WebGL 适配器；
 - Rust 侧 WebSocket 与 `ai_service` sidecar supervisor。
 
 Python 服务：
@@ -36,9 +36,12 @@ Python 服务：
 
 ```text
 src/ai_service/          Python AI 服务与测试
-assets/default/          默认角色素材（Tauri 分支）
+assets/default/          默认白龙 PNG 素材
+assets/fish/             Phase 0 首次启动选用的鱼角色
 tauri/                   Tauri 2 客户端
   src/                   Svelte 前端
+  src/lib/renderer/      角色清单、播放器、PNG 和 Live2D 渲染器
+  tests/                 角色目录单测与浏览器渲染测试
   src-tauri/             Rust 后端与 Tauri 配置
   scripts/               sidecar 构建脚本
 packaging/               PyInstaller 配置与入口
@@ -68,7 +71,7 @@ nvm use
 
 # 安装前端依赖
 cd tauri
-npm install
+npm ci
 
 # 构建/更新 PyInstaller sidecar（产物在 binaries/，已被忽略）
 npm run sidecar
@@ -78,14 +81,18 @@ npm run tauri dev
 
 # 前端检查与构建
 npm run check
+npm run test:renderer
 npm run build
 
 # Rust 构建 / 无打包构建
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 cargo build --manifest-path src-tauri/Cargo.toml
 npm run tauri -- build --debug --no-bundle
 ```
 
-Python 基线：
+开发时，Rust 在 `tauri dev` 调试模式下优先从项目 `.venv` 启动本地源码，缺少解释器或服务入口时回退至单文件。设置 `LINGBAN_DEV_SIDECAR=packaged` 可在开发时验证单文件。`tauri build`（含 `--debug --no-bundle`）在两个平台均使用 PyInstaller 单文件。首次构建仍需生成 externalBin。修改 Python 后验证打包路径前重跑 `npm run sidecar`。
+
+Python 基线（仓库根目录）：
 
 ```bash
 .venv/bin/python -m unittest discover -s src/ai_service/tests
@@ -120,17 +127,26 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
   - `tauri/src-tauri/target/`；
   - `tauri/src-tauri/binaries/`（由 `npm run sidecar` 生成）；
   - `build/`、`build/sidecar-*`；
+  - `assets/_runtime/` 中的本地 Cubism Core 和 `assets/local-live2d/` 中的测试模型；
   - `dev-settings.conf`、API Key、日志与用户数据。
 - sidecar 二进制通过脚本生成，不纳入版本控制；缺少时提示运行 `npm run sidecar`。
 - 前端事件/命令类型优先写在 `tauri/src/lib/` 下；避免在多个组件中重复拼装协议字段。
 - Rust 与前端之间的状态事件以稳定、可序列化的结构传递；不要把敏感配置或密钥发给 WebView。
 - 修改 `tauri.conf.json`、窗口标签或 capability 时，确认所有目标窗口仍有权限。
 
+### 双渲染器（WP0.9）
+
+- Vite 启动和构建时扫描 `assets/<角色>/` 下的 `frames.json` 和 `*.model3.json`，同目录两种格式可并存。增删入口后重启 Vite 或重新构建。角色设置只切换外观，选择保存在 WebView 的 localStorage。
+- 窗口交互共用 `PetRenderer` 接口。每次切换使用独立画布，首帧成功后再替换和释放旧播放器。保留 PNG 路径的独立运行能力及加载失败回退。透明穿透使用 PNG 像素或 WebGL 缩小掩码，Live2D HitArea 用于动作交互。
+- Live2D 只从 `assets/_runtime/live2dcubismcore.min.js` 加载可信 Core。模型资源使用角色目录内的相对路径。Vite 会复制 Git 忽略的本地素材到 dist，分发前检查授权并移除仅供测试的资源。
+- Rust 将协议 v0.1 的情绪值通过 `pet-emotion` 转发给桌宠，未知情绪回退为 `neutral`。渲染器无需读取对话内容或模型配置密钥。
+
 ## 6. 验证与提交
 
 提交前至少完成与改动相关的验证：
 
-- 前端：`npm run check`、`npm run build`；
+- 前端：`npm run check`、`npm run build`。改动渲染器时加跑 `npm run test:renderer`（Node 22.6+），在 `npm run dev` 下打开 `/tests/renderer.html`。核对输出中是否有真实模型名，单独记录 WebGL 掩码测试和真实 Live2D 验收；
+- Rust 对话联调使用隔离 mock 服务的端口作为 `LINGBAN_MOCK_PORT`，在 tauri 目录运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --include-ignored`；
 - Rust：`cargo build` 或 `npm run tauri -- build --debug --no-bundle`；
 - sidecar：`npm run sidecar`，启动应用后检查 `/health`；
 - Python：138 项测试与 `pip check`；
@@ -147,7 +163,9 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
 
 - Phase 0 已完成跨平台打包入口、sidecar 进程组托管、有限次数自动重启和应用单实例。验收范围与命令见 `tauri/README.md`。
 - Windows 生命周期回归使用 PowerShell 7，在 `tauri/` 完成调试无打包构建后运行 `.\scripts\test-lifecycle.ps1`。覆盖正常关窗、启动中关窗、重复启动、服务异常恢复与上限、退避中关窗和主进程崩溃。
-- 下一步开发桌宠交互。当前窗口播放默认 idle 动画，拖拽、点击穿透和动作切换需要在当前分支实现并验证。
+- macOS 已验证透明穿透、拖动、单击动作、双击对话、右键菜单、中文输入、Rust WebSocket 流式回复与取消、断线和服务退出清理。当前关闭桌宠退出应用，辅助窗口关闭时隐藏，托盘行为留待后续实现。
+- WP0.9 已在 macOS 验证鱼与白龙切换、重启恢复、缺失 Core 回退和 WebGL 图形透明掩码。尚未使用真实 Live2D 模型验收。Windows 需同步验证交互、对话和两种渲染器。
+- 保持 Phase 0。仍需复测帧率、空闲资源及打包单文件冷启动。开发环境源码启动的计时不能替代单文件验收。
 
 ## 8. Claude Code 调用授权
 
@@ -166,5 +184,7 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
 | `docs/session-data-model.md` | 会话与请求数据结构 |
 | `docs/AI服务端技术约束.md` | 已确认的服务端技术选型与边界 |
 | `docs/python-service-bootstrap.md` | Python 服务实施记录 |
+| `docs/phase0-macos.md` | macOS 验收证据、性能和开发启动复测 |
+| `docs/dual-renderer.md` | WP0.9 双渲染器接入、角色目录与验收 |
 | `tauri/README.md` | Tauri 开发与 sidecar 构建 |
 | `../claude_cache/Tauri_plan.md` | Tauri 重写实施计划（仓库外） |

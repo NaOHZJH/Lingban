@@ -29,7 +29,28 @@ npm run sidecar
 npm run tauri dev
 ```
 
-`npm run sidecar` 通过仓库的 `.venv` 运行 PyInstaller，按 `rustc --print host-tuple` 命名本机产物。Windows 产物为 `src-tauri/binaries/ai_service-<triple>.exe`，macOS 产物无扩展名。首次构建、切换主机架构、缺少二进制或 Python 服务变更后都要重新运行该命令。先退出正在运行的客户端，避免 Windows 文件占用。
+`npm run sidecar` 通过仓库的 `.venv` 运行 PyInstaller，按 `rustc --print host-tuple` 命名本机产物。Windows 产物为 `src-tauri/binaries/ai_service-<triple>.exe`，macOS 产物无扩展名。首次构建、切换主机架构或缺少二进制时都要运行该命令，Tauri 构建脚本仍会检查 externalBin。先退出正在运行的客户端，避免 Windows 文件占用。
+
+## 开发服务启动
+
+默认执行 `npm run tauri dev` 时，Rust 使用仓库 `.venv` 中的 Python 从 `src/` 启动 `-E -s -m ai_service`。修改 Python 源码后重启开发客户端即可加载。若找不到项目解释器或服务入口，回退到单文件。若虚拟环境依赖不全，请先按上面的安装步骤补齐依赖。
+
+`tauri build` 产物（包括 `--debug --no-bundle`）始终使用 PyInstaller 单文件。修改 Python 后，在验证单文件或打包前重新执行 `npm run sidecar`。要在开发模式下临时验证单文件，可在 tauri 目录执行以下命令。
+
+macOS
+
+```bash
+LINGBAN_DEV_SIDECAR=packaged npm run tauri dev
+```
+
+Windows PowerShell
+
+```powershell
+$env:LINGBAN_DEV_SIDECAR = 'packaged'
+try { npm run tauri dev } finally { Remove-Item Env:LINGBAN_DEV_SIDECAR }
+```
+
+两条路径都由 Rust supervisor 负责端口选择、配置、探活、重启和退出。调试日志中的健康检查耗时从子进程创建后算到首次成功探活，不含客户端初始化或故障退避。
 
 ## Phase 0 验收范围
 
@@ -46,7 +67,7 @@ npm run tauri dev
 Rust 为每次启动选择本机空闲端口，启动后在 20 秒内轮询 `/health`。前端可使用 `service_status` 获取快照并监听 `service-status`。状态包括 `starting`、`ready`、`restarting`、`failed`、`stopped`，只有 `ready` 表示可以连接。控制面调用由 Rust 负责。
 
 - 服务退出或探活超时后，分别等待 1、2、4 秒，最多连续重启 3 次。单次运行满 60 秒后重置次数。无法准备配置或创建进程时直接报告失败。
-- 当前关闭最后一个窗口会退出应用。退出时取消重启等待，向仍在运行的服务发送 `POST /shutdown`。若服务尚未监听，在 5 秒期限内重试。超时后结束整个进程组。托盘隐藏行为留给后续阶段。
+- 当前关闭桌宠窗口会退出应用，关闭辅助窗口仅隐藏对应窗口。退出时取消重启等待，向仍在运行的服务发送 `POST /shutdown`。若服务尚未监听，在 5 秒期限内重试。超时后结束整个进程组。托盘隐藏行为留给后续阶段。
 
 ## 回归验证
 
@@ -67,4 +88,4 @@ Windows 请先退出其他灵伴实例，在 PowerShell 7 中运行以下脚本�
 
 macOS 可在隔离的调试环境中两次运行 `src-tauri/target/debug/lingban` 验证单实例。通过 `pgrep -fl ai_service` 区分 PyInstaller 引导进程和工作进程，按上表检查启动、重复启动、服务意外退出和两种关窗时机。重启期间退出后，确认没有新增或残留的服务进程。
 
-下一阶段集中实现拖拽、点击穿透和动作切换。Rust WebSocket 对话接入继续遵循[通信协议 v0.1](../docs/communication-protocol.md)。
+默认使用 fish 测试素材。右键选择“角色设置（原型）”可切换角色。PNG 和 Live2D 的接入方法及验收范围见[双渲染器计划](../docs/dual-renderer.md)。单击切换动作，拖动移动，双击打开对话，右键打开菜单。参见 [macOS 验收记录](../docs/phase0-macos.md)。Rust WebSocket 对话遵循[通信协议 v0.1](../docs/communication-protocol.md)。
