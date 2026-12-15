@@ -43,7 +43,7 @@ assets/
 | src-tauri/src/chat.rs | 仅将协议定义的情绪值转发给桌宠，未知值按 neutral 处理 |
 
 - PNG 待机使用 idle、rest、walk、drag 的首个可用动作。单击依次尝试 click、eat、walk，情绪使用同名动作。
-- Live2D 根据模型定义自动播放 Idle 或 Rest，视线随桌宠窗口内的光标移动。点击优先尝试 Tap 加命中区域名称，再尝试 Click、TapBody、Tap，拖动尝试 Drag。情绪优先用同名表情，其次尝试同名动作，名称匹配忽略大小写。
+- Live2D 根据模型定义自动播放 Idle 或 Rest，视线随桌宠窗口内的光标移动。点击优先尝试 Tap 加命中区域名称，再尝试 Click、TapBody、Tap，拖动先尝试 Drag，再尝试 Flick。情绪优先用同名表情，其次尝试同名动作，名称匹配忽略大小写。
 - 初次加载失败时尝试可用 PNG。切换加载失败保留旧角色并在设置中报告。运行时 Live2D 绘制失败会尝试切回 PNG。PNG 路径无需加载 Cubism Core。
 
 ## 验证与待办
@@ -64,7 +64,20 @@ npm run tauri -- build --debug --no-bundle
 | --- | --- | --- |
 | PNG、透明命中、缺失 Core 保留原角色、WebGL 圆形掩码 | WKWebView 自动测试通过 | 待测 |
 | 设置页切换、单画布、重启恢复 | Tauri 开发构建自动测试通过 | 待测 |
-| 真实模型、纹理和物理加载、动作、视线、表情、HitArea | 缺少 Core 和模型，待测 | 待测 |
-| 实际模型边缘穿透、缩放、GPU/CPU、长时间切换、丢失上下文恢复 | 待测 | 待测 |
+| 真实模型、纹理、物理文件、Idle、Tap、Flick | Free、Pro 加载通过，详见下文 | 待测 |
+| 独立表情、局部 HitArea、缩放、GPU/CPU、长时间切换、丢失上下文恢复 | 待测 | 待测 |
 
 以上结果不能替代真实模型的双平台验收。验收时记录 WebView 版本、Core 版本、模型、首帧时间和空闲资源占用，并对照 Phase 0 性能门槛。
+
+## WP0.9 真实模型验证计划（2026-12-15）
+
+1. 用本地 Free 和 Pro 两套模型核对清单、MOC3、纹理、物理及动作引用，原始压缩包和编辑器工程留在本地 build/live2d 目录中。
+2. 在 WebKit 验证两套模型的实际可见像素、透明命中、动作加载和切回 PNG。无 HitArea 时使用透明掩码和 Tap，拖动优先 Drag，缺失时尝试 Flick。
+3. 在 Tauri 开发窗口复核切换、穿透与拖动。Windows WebView2 同步复测。独立表情和局部命中需要额外模型验证。
+
+### macOS 本地结果
+
+- 项目内的 build/live2d/miku_ja.zip 与下载原件逐字节一致，编辑器文件保留在压缩包内。仅将两套 runtime 的内容放入 assets/local-live2d/。Core 来自 Live2D 官方托管地址。以上文件仅供本地测试，其他机器需单独准备。
+- 两套模型的模型清单、纹理、物理、显示信息和 16 个动作文件引用已核对。Free 使用旧式 PARAM_ANGLE_X 等 ID，按实际参数表兼容视线和呼吸绑定，Pro 保留标准 ID。两套模型都没有独立表情或 HitArea。
+- WKWebView 加载构建后的测试页，Free（miku）选中到首帧 229 ms，Pro（miku_sample_t04）201 ms。40×40 采样网格分别命中 447 和 431 个点。两者均请求了 Idle、Tap、Flick 动作，拖动后仍可见，并能切回鱼角色。测试页先执行缺失模型回退，以上时间不包含首次加载 Core 和适配器的成本。
+- Tauri 开发窗口实测发现首次单击可能只激活窗口。仅为 pet 开启 acceptFirstMouse。复测日志记录一次 pointerdown 和 pointerup 后即加载 Pro 的 Tap 动作文件。用户确认首次单击播放动作、双击正常打开对话，未更改 280 ms 双击判定。

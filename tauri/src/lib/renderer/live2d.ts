@@ -1,3 +1,4 @@
+import { bindParameters } from "./parameters";
 import { assetPath } from "./catalog";
 import { size, type PetRenderer } from "./types";
 
@@ -21,7 +22,7 @@ async function loadCore() {
 export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<PetRenderer> {
   await loadCore();
   // 插件在模块初始化时读取全局 Core，必须在脚本加载完成之后导入。
-  const [{ Live2DModel, Cubism4ModelSettings, MotionPriority }, { webglSurface }] =
+  const [{ Cubism4InternalModel, Live2DModel, Cubism4ModelSettings, MotionPriority }, { webglSurface }] =
     await Promise.all([import("pixi-live2d-display/cubism4"), import("./webgl")]);
   const response = await fetch(url);
   if (!response.ok) throw Error("无法读取 " + url);
@@ -39,6 +40,7 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
     const model = await Live2DModel.from(settings, {
       autoInteract: false, autoUpdate: false, idleMotionGroup: group("idle") ?? group("rest"),
     });
+    if (model.internalModel instanceof Cubism4InternalModel) bindParameters(model.internalModel);
     const scale = size / Math.max(model.width, model.height);
     if (!Number.isFinite(scale)) {
       model.destroy({ texture: true, baseTexture: true });
@@ -61,7 +63,7 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
         surface.capture();
       },
       play(action, x = size / 2, y = size / 2) {
-        if (action === "drag") return motion(["drag"]);
+        if (action === "drag") return motion(["drag", "Flick"]);
         const areas = model.hitTest(x, y);
         motion([...areas.map(area => "Tap" + area), "click", "TapBody", "Tap"]);
       },

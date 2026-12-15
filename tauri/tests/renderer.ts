@@ -39,12 +39,31 @@ async function test() {
     graphic.destroy();
     surface.destroy();
     for (const model of characters.filter(item => item.kind === "live2d")) {
+      const started = performance.now();
       await player.select(model);
-      player.current!.focus(100, 100);
+      const elapsed = Math.round(performance.now() - started);
+      const current = player.current!;
+      const coverage = () => {
+        let hits = 0;
+        for (let y = 4; y < 320; y += 8) {
+          for (let x = 4; x < 320; x += 8) {
+            if (current.hitTest(x, y)) hits++;
+          }
+        }
+        return hits;
+      };
+      current.focus(100, 100);
       player.current!.play("click");
       player.current!.emotion("happy");
       await new Promise(resolve => setTimeout(resolve, 800));
-      check(player.current!.canvas.isConnected, model.label);
+      const hits = coverage();
+      check(current.canvas.isConnected && hits > 0 && hits < 1600,
+        model.label + " 首帧 " + elapsed + " ms，命中 " + hits + "/1600");
+      current.play("drag");
+      await new Promise(resolve => setTimeout(resolve, 500));
+      check(coverage() > 0, "拖动后保持可见");
+      await player.select(characters.find(item => item.id === "/fish/frames.json")!);
+      check(!current.canvas.isConnected && host.children.length === 1, "切回 PNG");
     }
     check(!errors.length, "动画循环无异常 " + errors.join(", "));
   } finally {

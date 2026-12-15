@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "pet",
+        "acceptFirstMouse": true,
         "url": "pet.html",
         "title": "Lingban",
         "width": 320,

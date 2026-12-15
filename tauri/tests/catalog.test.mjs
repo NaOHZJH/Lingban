@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parameterId } from "../src/lib/renderer/parameters.ts";
 import { catalog, assetPath, idleAction } from "../src/lib/renderer/catalog.ts";
 
 test("目录同时包含 PNG 和多个模型时保留每个可选入口", () => {
@@ -22,4 +23,14 @@ test("动作回退顺序与鱼角色兼容", () => {
   assert.equal(idleAction({ idle: [], rest: ["1"], walk: ["2"] }), "rest");
   assert.equal(idleAction({ drag: ["1"] }), "drag");
   assert.throws(() => idleAction({ idle: [] }));
+});
+
+test("旧模型的视线、头部和呼吸参数兼容，已有标准参数优先", () => {
+  const ids = new Set(["PARAM_EYE_BALL_X", "PARAM_ANGLE_Y", "PARAM_BREATH"]);
+  assert.equal(parameterId(ids, "ParamEyeBallX"), "PARAM_EYE_BALL_X");
+  assert.equal(parameterId(ids, "ParamAngleY"), "PARAM_ANGLE_Y");
+  assert.equal(parameterId(ids, "ParamBreath"), "PARAM_BREATH");
+  assert.equal(parameterId(ids, "ParamBodyAngleX"), "ParamBodyAngleX");
+  ids.add("ParamEyeBallX");
+  assert.equal(parameterId(ids, "ParamEyeBallX"), "ParamEyeBallX");
 });
