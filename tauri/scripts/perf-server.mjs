@@ -1,0 +1,69 @@
+// Only this local benchmark server injects the probe. Never include it in dist.
+import { createServer, build, preview } from "vite";
+import { randomUUID } from "node:crypto";
+
+const pixels = process.argv.includes("--pixels");
+const pipeline = pixels || process.argv.includes("--pipeline");
+const suite = process.argv.includes("--idle") ? "idle" : process.argv.includes("--controls") ? "controls" : "default";
+const endpoint = "/__perf_" + randomUUID();
+const config = {
+  logLevel: "warn",
+  server: { host: "localhost", strictPort: true, hmr: false },
+  plugins: [{
+    name: "lingban-performance",
+    enforce: "pre",
+    transform(code, id) {
+      if (pixels && id.endsWith("/src/lib/renderer/webgl.ts")) {
+        if (!code.includes("antialias: true") || !code.includes("capture() {")) throw Error("找不到像素测试入口");
+        return code.replace("antialias: true", "antialias: globalThis.testAA")
+          .replace("capture() {", "maskPixels: () => alpha.getImageData(0,0,mask.width,mask.height).data, capture() {");
+      }
+      if (pipeline && id.endsWith("/src/lib/renderer/live2d.ts")) {
+        if (!code.includes("let last = performance.now();") || !code.includes("surface.renderer.render(model);"))
+          throw Error("找不到 Live2D 分析入口");
+        return 'import { install } from "/tests/pipeline.mjs";\n' + code
+          .replace("let last = performance.now();", "const probe = install(model, surface); let last = performance.now();")
+          .replace("surface.renderer.render(model);", "probe.render();");
+      }
+      if (suite !== "default" && id.endsWith("/src/lib/renderer/live2d.ts")) {
+        if (!code.includes("if (activity.shouldCapture())")) throw Error("找不到透明掩码采集点");
+        return code.replace("if (activity.shouldCapture())", "if (activity.shouldCapture() || globalThis.forceMask)");
+      }
+      if (!id.endsWith("/src/pet/Pet.svelte")) return;
+      const start = "void load().catch(fail);";
+      if (!code.includes(start)) throw Error("找不到桌宠启动入口");
+      if (pipeline) return code.replace(start, `
+        import("/tests/pipeline.mjs").then(({ run }) =>
+          run(player, () => outside, ${JSON.stringify(endpoint)}, characters.filter(c => c.kind === "live2d"), ${pixels}));
+      `);
+      return code.replace(start, `
+        import("/tests/performance.ts").then(({ run }) =>
+          run(player, () => outside, ${JSON.stringify(endpoint)}, ${JSON.stringify(suite)}));
+      `);
+    },
+    configureServer: receive,
+    configurePreviewServer: receive,
+  }],
+};
+function receive(vite) {
+  vite.middlewares.use(endpoint, (req, res) => {
+    if (req.method !== "POST") { res.writeHead(405).end(); return; }
+    let data = "";
+    req.on("data", chunk => { data += chunk; if (data.length > 32768) req.destroy(); });
+    req.on("end", () => {
+      console.log("PERF " + data);
+      res.end();
+    });
+  });
+}
+if (process.argv.includes("--release")) {
+  if (!process.env.LINGBAN_PERF_TEMP) throw Error("请从 perf-macos.py 启动");
+  config.build = { outDir: process.env.LINGBAN_PERF_TEMP + "/web" };
+  config.preview = { host: "localhost", port: 1420, strictPort: true };
+  await build(config);
+  await preview(config);
+} else {
+  const server = await createServer(config);
+  await server.listen();
+}
+console.log("READY");

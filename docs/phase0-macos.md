@@ -1,5 +1,7 @@
 # Phase 0 macOS 验收记录
 
+2026-12-15 的[双渲染器性能复测](phase0-performance-macos.md)补充了可见窗口帧率、空闲资源和角色切换数据。
+
 2026-12-14，在 dev/tauri2 的 1344789 及工作区原型上验证。环境为 macOS 12.4 arm64、Node 22、Python 3.13、PyInstaller 6.22.3。使用 Tauri 调试构建、隔离 HOME、动态本机端口与 mock 模型。没有调用正式模型。
 
 **结论：保留在 Phase 0。** 基础交互和通信链路可用，服务冷启动、动画稳定性和资源占用仍需复测。Windows 未纳入本次 macOS 验收。

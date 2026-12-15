@@ -52,7 +52,16 @@ async function test() {
         }
         return hits;
       };
-      current.focus(100, 100);
+      await player.focus(-1, -1);
+      await new Promise(resolve => setTimeout(resolve, 180));
+      const render = current.render.bind(current);
+      let refreshes = 0;
+      current.render = async now => { refreshes++; await render(now); };
+      await player.focus(100, 100);
+      await player.focus(100, 100);
+      current.render = render;
+      check(refreshes === 1 && coverage() > 0 && !current.hitTest(0, 0),
+        model.label + " 重新进入补绘一次并刷新透明掩码");
       player.current!.play("click");
       player.current!.emotion("happy");
       await new Promise(resolve => setTimeout(resolve, 800));

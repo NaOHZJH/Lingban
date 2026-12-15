@@ -33,13 +33,26 @@ export class Player {
     }
   }
 
+  async focus(x: number, y: number) {
+    const renderer = this.current;
+    if (!renderer?.focus(x, y)) return;
+    clearTimeout(this.timer);
+    try {
+      await renderer.render(performance.now());
+      if (this.current === renderer) this.schedule(renderer);
+    } catch (error) {
+      if (this.current === renderer) this.failed(error);
+    }
+  }
+
   private schedule(renderer: PetRenderer) {
-    const interval = 50;
+    const interval = renderer.frameInterval?.(performance.now()) ?? 50;
     let deadline = performance.now() + interval;
     const tick = async () => {
       try {
         await renderer.render(performance.now());
         if (this.current !== renderer) return;
+        const interval = renderer.frameInterval?.(performance.now()) ?? 50;
         deadline += interval;
         if (deadline < performance.now()) deadline = performance.now() + interval;
         this.timer = window.setTimeout(tick, Math.ceil(deadline - performance.now()));

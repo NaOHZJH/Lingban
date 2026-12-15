@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Live2DActivity } from "../src/lib/renderer/activity.ts";
 import { parameterId } from "../src/lib/renderer/parameters.ts";
 import { catalog, assetPath, idleAction } from "../src/lib/renderer/catalog.ts";
 
@@ -33,4 +34,34 @@ test("旧模型的视线、头部和呼吸参数兼容，已有标准参数优�
   assert.equal(parameterId(ids, "ParamBodyAngleX"), "ParamBodyAngleX");
   ids.add("ParamEyeBallX");
   assert.equal(parameterId(ids, "ParamEyeBallX"), "ParamEyeBallX");
+});
+
+test("窗口外停采，只有掩码过期的首次进入才需补绘", () => {
+  const state = new Live2DActivity();
+  assert.equal(state.shouldCapture(), true);
+  state.focus(false, 100);
+  assert.equal(state.focus(true, 110), false);
+  state.focus(false, 120);
+  assert.equal(state.shouldCapture(), false);
+  assert.equal(state.focus(true, 200), true);
+  assert.equal(state.shouldCapture(), true);
+  assert.equal(state.focus(true, 210), false);
+});
+
+test("窗口外重复轮询不打断 20/15/10 FPS，动作、情绪或重新进入唤醒", () => {
+  const state = new Live2DActivity();
+  state.focus(false, 100);
+  state.focus(false, 5000);
+  assert.equal(state.interval(10099, false), 50);
+  assert.equal(state.interval(10100, false), 1000 / 15);
+  assert.equal(state.interval(60099, false), 1000 / 15);
+  assert.equal(state.interval(60100, false), 100);
+  assert.equal(state.interval(60101, true), 50);
+  assert.equal(state.interval(70102, true), 50);
+  assert.equal(state.interval(70103, false), 50);
+  assert.equal(state.interval(140000, false), 100);
+  state.interact(140001);
+  assert.equal(state.interval(140002, false), 50);
+  state.focus(true, 210000);
+  assert.equal(state.interval(280000, false), 50);
 });

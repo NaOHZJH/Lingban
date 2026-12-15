@@ -64,8 +64,9 @@
       if (disposed) return;
       const inside = x >= 0 && x < size && y >= 0 && y < size;
       outside = !inside;
+      await player.focus(x, y);
+      if (disposed) return;
       const renderer = player.current;
-      renderer?.focus(x, y);
       const transparent = !press && !dragging && !!renderer && (!inside || !renderer.hitTest(x, y));
       if (transparent !== ignore) {
         await invoke("passthrough", { ignore: transparent });

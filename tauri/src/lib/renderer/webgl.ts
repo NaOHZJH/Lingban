@@ -14,7 +14,6 @@ export function webglSurface(canvas: HTMLCanvasElement) {
   return {
     renderer,
     capture() {
-      if (renderer.gl.isContextLost()) throw Error("WebGL 上下文已丢失");
       alpha.clearRect(0, 0, mask.width, mask.height);
       alpha.drawImage(canvas, 0, 0, mask.width, mask.height);
     },

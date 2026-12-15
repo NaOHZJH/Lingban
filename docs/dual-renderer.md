@@ -81,3 +81,5 @@ npm run tauri -- build --debug --no-bundle
 - 两套模型的模型清单、纹理、物理、显示信息和 16 个动作文件引用已核对。Free 使用旧式 PARAM_ANGLE_X 等 ID，按实际参数表兼容视线和呼吸绑定，Pro 保留标准 ID。两套模型都没有独立表情或 HitArea。
 - WKWebView 加载构建后的测试页，Free（miku）选中到首帧 229 ms，Pro（miku_sample_t04）201 ms。40×40 采样网格分别命中 447 和 431 个点。两者均请求了 Idle、Tap、Flick 动作，拖动后仍可见，并能切回鱼角色。测试页先执行缺失模型回退，以上时间不包含首次加载 Core 和适配器的成本。
 - Tauri 开发窗口实测发现首次单击可能只激活窗口。仅为 pet 开启 acceptFirstMouse。复测日志记录一次 pointerdown 和 pointerup 后即加载 Pro 的 Tap 动作文件。用户确认首次单击播放动作、双击正常打开对话，未更改 280 ms 双击判定。
+
+下一阶段的实验范围见 [WP0.10 Live2D 性能优化](live2d-performance.md)。

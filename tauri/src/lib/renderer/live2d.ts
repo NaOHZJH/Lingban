@@ -1,3 +1,4 @@
+import { Live2DActivity } from "./activity";
 import { bindParameters } from "./parameters";
 import { assetPath } from "./catalog";
 import { size, type PetRenderer } from "./types";
@@ -49,6 +50,7 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
     model.anchor.set(0.5);
     model.position.set(size / 2);
     model.scale.set(scale);
+    const activity = new Live2DActivity();
     let last = performance.now();
     function motion(names: string[]) {
       const key = names.map(group).find(Boolean);
@@ -56,18 +58,26 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
     }
     return {
       canvas,
+      frameInterval(now) {
+        const state = model.internalModel.motionManager.state;
+        return activity.interval(now, state.currentPriority > MotionPriority.IDLE ||
+          state.reservePriority > MotionPriority.IDLE);
+      },
       async render(now) {
-        model.update(Math.max(0, Math.min(100, now - last)));
+        model.update(Math.max(0, Math.min(120, now - last)));
         last = now;
         surface.renderer.render(model);
-        surface.capture();
+        if (surface.renderer.gl.isContextLost()) throw Error("WebGL 上下文已丢失");
+        if (activity.shouldCapture()) surface.capture();
       },
       play(action, x = size / 2, y = size / 2) {
+        activity.interact(performance.now());
         if (action === "drag") return motion(["drag", "Flick"]);
         const areas = model.hitTest(x, y);
         motion([...areas.map(area => "Tap" + area), "click", "TapBody", "Tap"]);
       },
       emotion(value) {
+        activity.interact(performance.now());
         const match = settings.expressions?.find(e => e.Name.toLowerCase() === value);
         if (match) void model.expression(match.Name).catch(console.warn);
         else {
@@ -76,9 +86,10 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
         }
       },
       focus(x, y) {
-        if (x < 0 || y < 0 || x >= size || y >= size) {
-          model.internalModel.focusController.focus(0, 0);
-        } else model.focus(x, y);
+        const inside = x >= 0 && y >= 0 && x < size && y < size;
+        if (inside) model.focus(x, y);
+        else model.internalModel.focusController.focus(0, 0);
+        return activity.focus(inside, performance.now());
       },
       hitTest: surface.hitTest,
       destroy() {
