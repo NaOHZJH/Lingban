@@ -1,3 +1,4 @@
+import { createBatch } from "../src/lib/renderer/batch.ts";
 // Only imported by the benchmark Vite transform. Uses pixi-live2d-display 0.4 internals.
 let probe;
 export function install(model, surface) {
@@ -6,54 +7,26 @@ export function install(model, surface) {
   const gl = surface.renderer.gl;
   const drawMesh = renderer.drawMesh.bind(renderer);
   const render = () => surface.renderer.render(model);
-  let mode = "full", stats, pending;
+  let mode = "full", stats;
   function reset() {
     stats = { frames: 0, updates: 0, meshes: 0, calls: 0, update: 0, physics: 0,
       core: 0, draw: 0, total: 0, gaps: [], last: 0 };
   }
   reset();
-  // Only contiguous, unmasked meshes with identical draw state can share a draw.
-  function flush() {
-    if (!pending) return;
-    const { args, cull, parts, vertices, indices } = pending;
-    pending = undefined;
-    const current = renderer.isCulling();
-    const clip = renderer.getClippingContextBufferForDraw();
-    renderer.setIsCulling(cull);
-    renderer.setClippingContextBufferForDraw(null);
-    if (parts.length === 1) drawMesh(...args);
-    else {
-      const ix = new Uint16Array(indices);
-      const pos = new Float32Array(vertices * 2);
-      const uv = new Float32Array(vertices * 2);
-      let i = 0, v = 0;
-      for (const part of parts) {
-        for (let j = 0; j < part[1]; j++) ix[i++] = part[3][j] + v;
-        pos.set(part[4], 2 * v);
-        uv.set(part[5], 2 * v);
-        v += part[2];
-      }
-      drawMesh(args[0], indices, vertices, ix, pos, uv, args[6], args[7], args[8]);
-    }
-    stats.calls++;
-    renderer.setIsCulling(current);
-    renderer.setClippingContextBufferForDraw(clip);
-  }
   renderer.drawMesh = (...args) => {
-    stats.meshes++;
-    if (mode !== "batch" || renderer.getClippingContextBufferForMask() ||
-        renderer.getClippingContextBufferForDraw()) {
-      flush();
-      stats.calls++;
-      return drawMesh(...args);
-    }
-    const cull = renderer.isCulling();
-    if (pending && (pending.cull !== cull || pending.vertices + args[2] > 65535 ||
-        [0, 6, 7, 8].some(k => pending.args[k] !== args[k]))) flush();
-    pending ??= { args, cull, parts: [], vertices: 0, indices: 0 };
-    pending.parts.push(args);
-    pending.vertices += args[2];
-    pending.indices += args[1];
+    stats.calls++;
+    return drawMesh(...args);
+  };
+  const batch = createBatch(renderer);
+  const draw = internal.draw.bind(internal);
+  internal.draw = (...args) => {
+    const run = () => {
+      const submit = renderer.drawMesh;
+      renderer.drawMesh = (...mesh) => { stats.meshes++; submit.call(renderer, ...mesh); };
+      try { draw(...args); } finally { renderer.drawMesh = submit; }
+    };
+    if (mode === "batch") batch(run);
+    else run();
   };
   function time(object, key, name) {
     const run = object[key].bind(object);
@@ -62,7 +35,6 @@ export function install(model, surface) {
       if (name === "update") stats.updates++;
       const start = performance.now();
       run(...args);
-      if (name === "draw") flush();
       stats[name] += performance.now() - start;
     };
   }

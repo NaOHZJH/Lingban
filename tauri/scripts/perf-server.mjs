@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 const pixels = process.argv.includes("--pixels");
 const pipeline = pixels || process.argv.includes("--pipeline");
 const suite = process.argv.includes("--idle") ? "idle" : process.argv.includes("--controls") ? "controls" : "default";
+const only = process.argv.find(arg => arg.startsWith("--model="))?.slice(8);
 const endpoint = "/__perf_" + randomUUID();
 const config = {
   logLevel: "warn",
@@ -22,12 +23,14 @@ const config = {
         if (!code.includes("let last = performance.now();") || !code.includes("surface.renderer.render(model);"))
           throw Error("找不到 Live2D 分析入口");
         return 'import { install } from "/tests/pipeline.mjs";\n' + code
+          .replace("if (internal instanceof Cubism4InternalModel)", "if (false)")
           .replace("let last = performance.now();", "const probe = install(model, surface); let last = performance.now();")
           .replace("surface.renderer.render(model);", "probe.render();");
       }
       if (suite !== "default" && id.endsWith("/src/lib/renderer/live2d.ts")) {
         if (!code.includes("if (activity.shouldCapture())")) throw Error("找不到透明掩码采集点");
-        return code.replace("if (activity.shouldCapture())", "if (activity.shouldCapture() || globalThis.forceMask)");
+        return code.replace("if (frameInterval(performance.now()) > 50)", "if (!globalThis.fixedRate && frameInterval(performance.now()) > 50)")
+          .replace("if (activity.shouldCapture())", "if (activity.shouldCapture() || globalThis.forceMask)");
       }
       if (!id.endsWith("/src/pet/Pet.svelte")) return;
       const start = "void load().catch(fail);";
@@ -38,7 +41,7 @@ const config = {
       `);
       return code.replace(start, `
         import("/tests/performance.ts").then(({ run }) =>
-          run(player, () => outside, ${JSON.stringify(endpoint)}, ${JSON.stringify(suite)}));
+          run(player, () => outside, ${JSON.stringify(endpoint)}, ${JSON.stringify(suite)}, ${JSON.stringify(only)}));
       `);
     },
     configureServer: receive,

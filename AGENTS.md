@@ -170,7 +170,7 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
 ### WP0.10 性能实验分支
 
 - `dev/tauri2` 保留真实模型兼容、首次点击修复和交互验证。性能优化、专用采样工具和实验报告集中在 `perf/live2d-idle`。
-- 实验分支已启用按需透明掩码与 20/15/10 FPS 动态调度。网格合批仅通过测试探针验证，存在像素与命中差异，未在应用中启用。复测见该分支的 `docs/live2d-performance.md` 和 `docs/live2d-pipeline.md`。
+- 实验分支已启用按需透明掩码与 20/15/10 FPS 动态调度。窗口外待机时启用网格合批。进入窗口、交互和掩码刷新使用原绘制路径。复测见该分支的 `docs/live2d-performance.md` 和 `docs/live2d-pipeline.md`。
 - 后续先验证窗口外待机合批与进入窗口时恢复原绘制的切换效果，保留物理模拟。缩放最后验证。
 
 ## 8. Claude Code 调用授权

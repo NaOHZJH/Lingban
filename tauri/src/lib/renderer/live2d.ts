@@ -1,3 +1,4 @@
+import { createBatch } from "./batch";
 import { Live2DActivity } from "./activity";
 import { bindParameters } from "./parameters";
 import { assetPath } from "./catalog";
@@ -51,6 +52,20 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
     model.position.set(size / 2);
     model.scale.set(scale);
     const activity = new Live2DActivity();
+    function frameInterval(now: number) {
+      const state = model.internalModel.motionManager.state;
+      return activity.interval(now, state.currentPriority > MotionPriority.IDLE ||
+        state.reservePriority > MotionPriority.IDLE);
+    }
+    const internal = model.internalModel;
+    if (internal instanceof Cubism4InternalModel) {
+      const batch = createBatch(internal.renderer);
+      const draw = internal.draw.bind(internal);
+      internal.draw = gl => {
+        if (frameInterval(performance.now()) > 50) batch(() => draw(gl));
+        else draw(gl);
+      };
+    }
     let last = performance.now();
     function motion(names: string[]) {
       const key = names.map(group).find(Boolean);
@@ -58,11 +73,7 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
     }
     return {
       canvas,
-      frameInterval(now) {
-        const state = model.internalModel.motionManager.state;
-        return activity.interval(now, state.currentPriority > MotionPriority.IDLE ||
-          state.reservePriority > MotionPriority.IDLE);
-      },
+      frameInterval,
       async render(now) {
         model.update(Math.max(0, Math.min(120, now - last)));
         last = now;

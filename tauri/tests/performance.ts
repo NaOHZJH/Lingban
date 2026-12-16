@@ -3,14 +3,14 @@ import type { Player } from "../src/lib/renderer/player";
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function run(player: Player, outside: () => boolean, endpoint: string, suite: "idle" | "controls" | "default") {
+export async function run(player: Player, outside: () => boolean, endpoint: string, suite: "idle" | "controls" | "default", only?: string) {
   const report = (data: object) => fetch(endpoint, { method: "POST", body: JSON.stringify(data) });
   const roles = [...characters].sort((a, b) => Number(b.id.startsWith("/fish/")) - Number(a.id.startsWith("/fish/")));
   try {
     if (suite !== "default") {
       // Keep the same renderer alive while comparing steady-state costs.
-      const flags = globalThis as typeof globalThis & { forceMask?: boolean };
-      const models = roles.filter(item => item.kind === "live2d");
+      const flags = globalThis as typeof globalThis & { forceMask?: boolean; fixedRate?: boolean };
+      const models = roles.filter(item => item.kind === "live2d" && (!only || item.id === only));
       if (suite === "idle" && !models.length) throw Error("缺少 Live2D 测试模型");
       const selected = suite === "idle" ? models :
         [roles.find(item => item.kind === "sprite"), models[0]];
@@ -24,7 +24,8 @@ export async function run(player: Player, outside: () => boolean, endpoint: stri
           role.kind === "sprite" ? ["paused", "normal"] : ["normal", "noMask", "normal", "paused"];
         for (const mode of modes) {
           flags.forceMask = mode === "baseline" || mode === "normal";
-          renderer.frameInterval = suite === "controls" || flags.forceMask || mode === "maskOnly" ? () => 50 : interval;
+          flags.fixedRate = suite === "controls" || flags.forceMask || mode === "maskOnly";
+          renderer.frameInterval = flags.fixedRate ? () => 50 : interval;
           if (mode === "wake") renderer.play("click");
           let frames = 0, hidden = 0, inside = 0;
           renderer.render = async now => {

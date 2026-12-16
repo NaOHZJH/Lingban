@@ -56,3 +56,24 @@ test("不同状态和裁剪边界不合并，不跨越中间网格重排", () =>
   assert.equal(simulate([{mask: {}}, {mask: {}}, {}, {}]).length, 3);
   assert.equal(simulate([{n: 65533}, {}]).length, 2);
 });
+
+test("遇到不兼容接口时继续原绘制，绘制中断后恢复方法且不保留旧网格", async () => {
+  const { createBatch } = await import("../src/lib/renderer/batch.ts");
+  let calls = 0;
+  createBatch({})(() => calls++);
+  const original = () => calls++;
+  const renderer = {
+    drawMesh: original, isCulling: () => false, setIsCulling() {},
+    getClippingContextBufferForMask: () => null,
+    getClippingContextBufferForDraw: () => null,
+    setClippingContextBufferForDraw() {},
+  };
+  const batch = createBatch(renderer);
+  assert.throws(() => batch(() => {
+    renderer.drawMesh(1, 3, 3, new Uint16Array([0,1,2]), new Float32Array(6), new Float32Array(6), 1, 0, false);
+    throw Error("interrupted");
+  }), /interrupted/);
+  assert.equal(renderer.drawMesh, original);
+  batch(() => {});
+  assert.equal(calls, 1);
+});
