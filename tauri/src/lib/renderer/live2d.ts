@@ -99,6 +99,11 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
       async render(now) {
         model.update(Math.max(0, Math.min(120, now - last)));
         last = now;
+        const width = canvas.clientWidth;
+        if (width && width !== canvas.width) {
+          surface.renderer.resolution = width / size;
+          surface.renderer.resize(size, size);
+        }
         surface.renderer.render(model);
         if (surface.renderer.gl.isContextLost()) throw Error("WebGL 上下文已丢失");
         if (activity.shouldCapture()) surface.capture();

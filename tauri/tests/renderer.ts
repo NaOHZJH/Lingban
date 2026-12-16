@@ -69,6 +69,15 @@ async function test() {
       const hits = coverage();
       check(current.canvas.isConnected && hits > 0 && hits < 1600,
         model.label + " 首帧 " + elapsed + " ms，命中 " + hits + "/1600");
+      for (const width of [160, 240, 400, 480, 320]) {
+        current.canvas.style.width = width + "px";
+        current.canvas.style.height = width + "px";
+        await current.render(performance.now());
+        const count = coverage();
+        check(current.canvas.width === width && current.canvas.height === width &&
+          !current.hitTest(0, 0) && count > hits * .55 && count < hits * 1.45,
+          model.label + " " + width + "px 命中 " + count + "/1600");
+      }
       current.play("drag");
       await new Promise(resolve => setTimeout(resolve, 500));
       check(coverage() > 0, "拖动后保持可见");

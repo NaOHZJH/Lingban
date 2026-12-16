@@ -65,3 +65,14 @@ test("窗口外重复轮询不打断 20/15/10 FPS，动作、情绪或重新进�
   state.focus(true, 210000);
   assert.equal(state.interval(280000, false), 50);
 });
+
+test("五档缩放共用模型坐标，异常偏好恢复默认", async () => {
+  const { scales, parseScale, canvasPoint } = await import("../src/lib/renderer/scale.ts");
+  for (const scale of scales) {
+    assert.equal(parseScale(String(scale)), scale);
+    const width = 320 * scale / 100;
+    const rect = { left: 20, top: 30, width, height: width };
+    assert.deepEqual(canvasPoint(20 + width / 4, 30 + width / 2, rect, 320), [80, 160]);
+  }
+  for (const raw of [null, "", "bad", 55, 999]) assert.equal(parseScale(raw), 100);
+});

@@ -4,6 +4,7 @@
   import { emitTo, listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { Player } from "../lib/renderer/player";
+  import { canvasPoint, parseScale, scaleKey } from "../lib/renderer/scale";
   import { characters, selectionKey, size, type Emotion, type Status } from "../lib/renderer/types";
 
   let host: HTMLDivElement;
@@ -24,7 +25,7 @@
         void select(fallback.id).then(() => fail(reason));
       } else fail(reason);
     });
-    const status: Status = { id: "", loading: false, error: "" };
+    const status: Status = { scale: 100, id: "", loading: false, error: "" };
 
     function report() {
       if (!disposed) void emitTo("settings", "character-status", status).catch(() => {});
@@ -36,6 +37,29 @@
       if (!player.current) error = status.error;
       console.warn(reason);
       report();
+    }
+
+    let cursorVersion = 0;
+    async function resize(value: number) {
+      const scale = parseScale(value);
+      if (disposed || status.loading || scale === status.scale) return;
+      status.loading = true;
+      status.error = "";
+      report();
+      try {
+        await invoke("set_pet_scale", { percent: scale });
+        status.scale = scale;
+        cursorVersion++;
+        clearTimeout(poll);
+        outside = false;
+        void checkCursor().catch(fail);
+        localStorage.setItem(scaleKey, String(scale));
+      } catch (reason) {
+        status.error = String(reason);
+      } finally {
+        status.loading = false;
+        report();
+      }
     }
 
     async function select(id: string) {
@@ -60,8 +84,9 @@
 
     // 穿透后 WebView 无 mousemove，继续通过原生全局坐标恢复命中。
     async function checkCursor() {
+      const version = cursorVersion;
       const [x, y] = await invoke<[number, number]>("cursor", { outside });
-      if (disposed) return;
+      if (disposed || version !== cursorVersion) return;
       const inside = x >= 0 && x < size && y >= 0 && y < size;
       outside = !inside;
       await player.focus(x, y);
@@ -72,6 +97,7 @@
         await invoke("passthrough", { ignore: transparent });
         ignore = transparent;
       }
+      if (disposed || version !== cursorVersion) return;
       poll = window.setTimeout(() => void checkCursor().catch(fail), inside ? 24 : 1);
     }
 
@@ -102,9 +128,10 @@
         void invoke("show_chat", { visible: true }).catch(fail);
       } else {
         const target = player.current;
+        const point = canvasPoint(event.clientX, event.clientY, host.getBoundingClientRect(), size);
         single = window.setTimeout(() => {
           single = 0;
-          if (target && target === player.current) target.play("click", event.clientX, event.clientY);
+          if (target && target === player.current) target.play("click", ...point);
         }, 280);
       }
     }
@@ -116,6 +143,7 @@
     }
 
     const subscriptions = [
+      listen<number>("set-pet-scale", e => void resize(e.payload)),
       listen<string>("select-character", e => void select(e.payload)),
       listen("query-character", report),
       listen<Emotion>("pet-emotion", e => player.current?.emotion(e.payload)),
@@ -123,6 +151,7 @@
 
     async function load() {
       let saved: string | null = null;
+      try { await resize(parseScale(localStorage.getItem(scaleKey))); } catch (e) { console.warn(e); }
       try { saved = localStorage.getItem(selectionKey); } catch (e) { console.warn(e); }
       const fish = "/fish/frames.json";
       const preferred = characters.find(item => item.id === saved)?.id ?? fish;
@@ -166,6 +195,7 @@
 
 <style>
   :global(html, body) { margin: 0; overflow: hidden; background: transparent; user-select: none; }
+  div, div :global(canvas) { width: 100vw; height: 100vh; }
   div :global(canvas) { display: block; touch-action: none; }
   p { position: fixed; inset: 8px; background: white; color: #b00020; pointer-events: none; }
 </style>
