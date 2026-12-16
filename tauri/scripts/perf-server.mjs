@@ -2,6 +2,7 @@
 import { createServer, build, preview } from "vite";
 import { randomUUID } from "node:crypto";
 
+const overhead = process.argv.includes("--overhead");
 const transition = process.argv.includes("--transition");
 const pixels = process.argv.includes("--pixels");
 const pipeline = pixels || process.argv.includes("--pipeline");
@@ -15,6 +16,13 @@ const config = {
     name: "lingban-performance",
     enforce: "pre",
     transform(code, id) {
+      if (overhead && id.endsWith("/src/lib/renderer/live2d.ts")) {
+        return code.replace("if (idle) batch(", "if (globalThis.allowBatch) batch(")
+          .replace("if (originalTicker &&", "if (false &&");
+      }
+      if (overhead && id.endsWith("/src/lib/renderer/webgl.ts")) {
+        return code.replace("capture() {", "capture() { globalThis.testInteraction = renderer.plugins.interaction;");
+      }
       if ((pixels || transition) && id.endsWith("/src/lib/renderer/webgl.ts")) {
         if (!code.includes("antialias: true") || !code.includes("capture() {")) throw Error("找不到像素测试入口");
         return code.replace("antialias: true", "antialias: globalThis.testAA ?? true")
@@ -34,12 +42,17 @@ const config = {
       }
       if (suite !== "default" && id.endsWith("/src/lib/renderer/live2d.ts")) {
         if (!code.includes("if (activity.shouldCapture())")) throw Error("找不到透明掩码采集点");
-        return code.replace("if (frameInterval(performance.now()) > 50)", "if (!globalThis.fixedRate && frameInterval(performance.now()) > 50)")
+        return code.replace("const idle = frameInterval", "const idle = !globalThis.fixedRate && frameInterval")
           .replace("if (activity.shouldCapture())", "if (activity.shouldCapture() || globalThis.forceMask)");
       }
       if (!id.endsWith("/src/pet/Pet.svelte")) return;
       const start = "void load().catch(fail);";
       if (!code.includes(start)) throw Error("找不到桌宠启动入口");
+      if (overhead) return code
+        .replace("async function checkCursor() {", "async function checkCursor() { if (globalThis.stopCursor) return;")
+        .replace(start, `import("/tests/overhead.mjs").then(({ run }) =>
+          run(player, () => outside, checkCursor, ${JSON.stringify(endpoint)},
+            characters.find(c => c.kind === "live2d" && (!${JSON.stringify(only)} || c.id === ${JSON.stringify(only)})), ${process.argv.includes("--ticker")}));`);
       if (transition) return code.replace("void checkCursor().catch(fail);", "")
         .replace(start, `import("/tests/transition.mjs").then(({ run }) =>
           run(player, ${JSON.stringify(endpoint)}, characters.filter(c => c.kind === "live2d")));`);

@@ -22,7 +22,7 @@ export function observe(model, surface) {
     const rgba = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
     if (gl.getError() || !rgba.some(v => v)) throw Error("空帧或 WebGL 错误");
-    return { rgba, mask: surface.maskPixels(), calls };
+    return { rgba, mask: surface.maskPixels(), ticker: surface.renderer.plugins.interaction.useSystemTicker, calls };
   };
 }
 
@@ -53,8 +53,8 @@ export async function run(player, endpoint, models) {
       const pixels = first.rgba.reduce((n,v,i) => n + Number(v !== reference.rgba[i]), 0);
       const hits = first.mask.reduce((n,v,i) =>
         n + Number(i%4 === 3 && (v >= 20) !== (reference.mask[i] >= 20)), 0);
-      const data = { role: role.id, idle: idle.calls, first: first.calls, refresh, pixels, hits };
-      if (document.hidden || refresh !== 1 || pixels || hits || first.calls !== reference.calls ||
+      const data = { role: role.id, idle: idle.calls, first: first.calls, refresh, pixels, hits, ticker: [idle.ticker, first.ticker] };
+      if (idle.ticker || !first.ticker || document.hidden || refresh !== 1 || pixels || hits || first.calls !== reference.calls ||
           idle.calls >= first.calls || current.hitTest(0,0)) throw Error(JSON.stringify(data));
       await report({ phase: "transition", ...data });
     }

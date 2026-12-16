@@ -78,8 +78,13 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
     if (internal instanceof Cubism4InternalModel) {
       const batch = createBatch(internal.renderer);
       const draw = internal.draw.bind(internal);
+      const interaction = surface.renderer.plugins.interaction;
+      const originalTicker = interaction?.useSystemTicker;
       internal.draw = gl => {
-        if (frameInterval(performance.now()) > 50) batch(() => draw(gl));
+        const idle = frameInterval(performance.now()) > 50;
+        // Only this canvas. Global cursor polling remains available to wake the pet.
+        if (originalTicker && interaction.useSystemTicker === idle) interaction.useSystemTicker = !idle;
+        if (idle) batch(() => draw(gl));
         else draw(gl);
       };
     }
