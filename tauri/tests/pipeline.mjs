@@ -110,9 +110,6 @@ export async function run(player, outside, endpoint, models, pixelTest) {
     for (const role of models) {
       if (pixelTest) {
         for (const aa of [true, false]) {
-          // Re-selecting the same URL may share textures with the previous player.
-          player.destroy();
-          player = new player.constructor(player.host, player.failed);
           globalThis.testAA = aa;
           await player.select(role);
           await wait(900);

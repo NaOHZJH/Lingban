@@ -30,7 +30,7 @@ async function test() {
     } catch (error) { failure = String(error); }
     check(failure && old === player.current && old!.canvas.isConnected, "失败保留旧角色 " + failure);
     const { webglSurface } = await import("../src/lib/renderer/webgl");
-    const { Graphics } = await import("pixi.js");
+    const { Graphics, utils } = await import("pixi.js");
     const surface = webglSurface(document.createElement("canvas"));
     const graphic = new Graphics().beginFill(0x2244ff).drawCircle(160, 160, 75).endFill();
     surface.renderer.render(graphic);
@@ -39,15 +39,16 @@ async function test() {
     graphic.destroy();
     surface.destroy();
     for (const model of characters.filter(item => item.kind === "live2d")) {
+      const before = new Set(Object.values(utils.TextureCache));
       const started = performance.now();
       await player.select(model);
       const elapsed = Math.round(performance.now() - started);
       const current = player.current!;
-      const coverage = () => {
+      const coverage = (target = current) => {
         let hits = 0;
         for (let y = 4; y < 320; y += 8) {
           for (let x = 4; x < 320; x += 8) {
-            if (current.hitTest(x, y)) hits++;
+            if (target.hitTest(x, y)) hits++;
           }
         }
         return hits;
@@ -71,8 +72,19 @@ async function test() {
       current.play("drag");
       await new Promise(resolve => setTimeout(resolve, 500));
       check(coverage() > 0, "拖动后保持可见");
+      const textures = Object.values(utils.TextureCache).filter(t => !before.has(t));
+      check(textures.length > 0, "模型纹理已缓存");
+      await player.select(model);
+      const reloaded = player.current!;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      check(textures.every(t => t.valid && Object.values(utils.TextureCache).includes(t)),
+        "重载后共享纹理仍有效");
+      check(!current.canvas.isConnected && reloaded.canvas.isConnected &&
+        coverage(reloaded) > 0 && !reloaded.hitTest(0, 0),
+        model.label + " 重载后角色可见且边缘透明");
       await player.select(characters.find(item => item.id === "/fish/frames.json")!);
-      check(!current.canvas.isConnected && host.children.length === 1, "切回 PNG");
+      check(textures.every(t => !Object.values(utils.TextureCache).includes(t)), "最后一个使用者退出后移除纹理缓存");
+      check(!reloaded.canvas.isConnected && host.children.length === 1, "切回 PNG");
     }
     check(!errors.length, "动画循环无异常 " + errors.join(", "));
   } finally {

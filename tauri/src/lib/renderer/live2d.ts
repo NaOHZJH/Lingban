@@ -4,6 +4,9 @@ import { bindParameters } from "./parameters";
 import { assetPath } from "./catalog";
 import { size, type PetRenderer } from "./types";
 
+// Texture.fromURL shares the same object while the old and new canvases overlap.
+const owners = new WeakMap<object, number>();
+
 const core = "/_runtime/live2dcubismcore.min.js";
 
 async function loadCore() {
@@ -38,14 +41,28 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
   const groups = Object.keys(motions).filter(name => motions[name].length);
   const group = (name: string) => groups.find(key => key.toLowerCase() === name.toLowerCase());
   const surface = webglSurface(canvas);
+  let dispose: (() => void) | undefined;
   try {
     const model = await Live2DModel.from(settings, {
       autoInteract: false, autoUpdate: false, idleMotionGroup: group("idle") ?? group("rest"),
     });
+    const textures = new Set(model.textures);
+    for (const texture of textures) owners.set(texture, (owners.get(texture) ?? 0) + 1);
+    dispose = () => {
+      model.destroy();
+      for (const texture of textures) {
+        const remaining = owners.get(texture)! - 1;
+        if (remaining > 0) owners.set(texture, remaining);
+        else {
+          owners.delete(texture);
+          texture.destroy(true);
+        }
+      }
+      dispose = undefined;
+    };
     if (model.internalModel instanceof Cubism4InternalModel) bindParameters(model.internalModel);
     const scale = size / Math.max(model.width, model.height);
     if (!Number.isFinite(scale)) {
-      model.destroy({ texture: true, baseTexture: true });
       throw Error("Live2D 模型尺寸无效");
     }
     model.anchor.set(0.5);
@@ -104,11 +121,12 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
       },
       hitTest: surface.hitTest,
       destroy() {
-        model.destroy({ texture: true, baseTexture: true });
+        dispose?.();
         surface.destroy();
       },
     };
   } catch (error) {
+    dispose?.();
     surface.destroy();
     throw error;
   }
