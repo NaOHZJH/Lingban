@@ -54,3 +54,22 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --include-igno
 ```
 
 执行 read 后输入实际端口号并回车。测试会发送固定中文文本。人工复验应覆盖透明边缘、拖动时气泡跟随、中文选词、Ctrl+Enter 换行、Enter 发送和 Esc 收起。
+
+## 2026-12-16 重新构建单文件并复测
+
+macOS arm64 上运行以下命令。每轮使用临时 HOME、回环地址与占位配置，未发起在线对话。Rust 托管单文件，脚本仅通过子进程参数识别端口并每约 150 ms 轮询 /health，最后请求客户端正常退出。
+
+```bash
+cd tauri
+npm run sidecar
+CARGO_TARGET_DIR="$PWD/../build/dec16-packaged" npm run tauri -- build --no-bundle
+../.venv/bin/python scripts/measure-sidecar-macos.py ../build/dec16-packaged/release/lingban
+```
+
+| 轮次 | 首次观察到服务进程 | 首次健康检查成功 | 两者差值 |
+| --- | ---: | ---: | ---: |
+| 新构建首次运行 | 1.612 s | 20.079 s | 18.467 s |
+| 第二次 | 0.186 s | 15.096 s | 14.910 s |
+| 第三次 | 0.187 s | 16.491 s | 16.304 s |
+
+前两列从客户端进程启动计时。三次均一次启动成功，/shutdown 返回 200，退出码 0，未发现服务残留。没有清理系统文件缓存，也没有执行签名或安装包验收。服务耗时仍超出 5～8 秒预算，首次接近 20 秒 supervisor 超时。该测试没有测桌宠首次可交互时间。
