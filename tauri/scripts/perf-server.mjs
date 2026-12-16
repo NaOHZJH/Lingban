@@ -2,6 +2,7 @@
 import { createServer, build, preview } from "vite";
 import { randomUUID } from "node:crypto";
 
+const sizes = process.argv.includes("--sizes");
 const overhead = process.argv.includes("--overhead");
 const transition = process.argv.includes("--transition");
 const pixels = process.argv.includes("--pixels");
@@ -16,6 +17,9 @@ const config = {
     name: "lingban-performance",
     enforce: "pre",
     transform(code, id) {
+      if (sizes && id.endsWith("/src/lib/renderer/live2d.ts")) {
+        return code.replace("const idle = frameInterval(performance.now()) > 50;", "const idle = globalThis.testIdle;");
+      }
       if (overhead && id.endsWith("/src/lib/renderer/live2d.ts")) {
         return code.replace("if (idle) batch(", "if (globalThis.allowBatch) batch(")
           .replace("if (originalTicker &&", "if (false &&");
@@ -48,6 +52,8 @@ const config = {
       if (!id.endsWith("/src/pet/Pet.svelte")) return;
       const start = "void load().catch(fail);";
       if (!code.includes(start)) throw Error("找不到桌宠启动入口");
+      if (sizes) return code.replace(start, `
+        import("/tests/sizes.ts").then(({ run }) => run(player, () => outside, ${JSON.stringify(endpoint)}));`);
       if (process.argv.includes("--soak")) return code.replace(start, `
         import("/tests/soak.mjs").then(({ run }) => run(player, ${JSON.stringify(endpoint)}, characters));`);
       if (overhead) return code
