@@ -2,6 +2,7 @@
 import { createServer, build, preview } from "vite";
 import { randomUUID } from "node:crypto";
 
+const transition = process.argv.includes("--transition");
 const pixels = process.argv.includes("--pixels");
 const pipeline = pixels || process.argv.includes("--pipeline");
 const suite = process.argv.includes("--idle") ? "idle" : process.argv.includes("--controls") ? "controls" : "default";
@@ -14,10 +15,14 @@ const config = {
     name: "lingban-performance",
     enforce: "pre",
     transform(code, id) {
-      if (pixels && id.endsWith("/src/lib/renderer/webgl.ts")) {
+      if ((pixels || transition) && id.endsWith("/src/lib/renderer/webgl.ts")) {
         if (!code.includes("antialias: true") || !code.includes("capture() {")) throw Error("找不到像素测试入口");
-        return code.replace("antialias: true", "antialias: globalThis.testAA")
+        return code.replace("antialias: true", "antialias: globalThis.testAA ?? true")
           .replace("capture() {", "maskPixels: () => alpha.getImageData(0,0,mask.width,mask.height).data, capture() {");
+      }
+      if (transition && id.endsWith("/src/lib/renderer/live2d.ts")) {
+        return 'import { observe } from "/tests/transition.mjs";\n' + code
+          .replace("const activity = new Live2DActivity();", "const activity = new Live2DActivity(); observe(model, surface);");
       }
       if (pipeline && id.endsWith("/src/lib/renderer/live2d.ts")) {
         if (!code.includes("let last = performance.now();") || !code.includes("surface.renderer.render(model);"))
@@ -35,6 +40,9 @@ const config = {
       if (!id.endsWith("/src/pet/Pet.svelte")) return;
       const start = "void load().catch(fail);";
       if (!code.includes(start)) throw Error("找不到桌宠启动入口");
+      if (transition) return code.replace("void checkCursor().catch(fail);", "")
+        .replace(start, `import("/tests/transition.mjs").then(({ run }) =>
+          run(player, ${JSON.stringify(endpoint)}, characters.filter(c => c.kind === "live2d")));`);
       if (pipeline) return code.replace(start, `
         import("/tests/pipeline.mjs").then(({ run }) =>
           run(player, () => outside, ${JSON.stringify(endpoint)}, characters.filter(c => c.kind === "live2d"), ${pixels}));
