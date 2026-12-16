@@ -75,7 +75,7 @@ def run(server, home, binary):
                 continue
             deadline = time.monotonic() + 240
             phase = event["phase"]
-            if phase in ("loaded", "start", "pixels") and not webkit:
+            if phase in ("loaded", "start", "pixels", "cycle") and not webkit:
                 if phase == "loaded":
                     event["startup"] = time.monotonic() - start
                 webkit = {pid for pid, row in processes().items() if pid not in before and "WebKit" in row[3]}
@@ -101,7 +101,9 @@ def run(server, home, binary):
                 samples = []
             if phase in ("cycle", "done"):
                 stats = snapshot(app, webkit)
-                event.update(rss=stats["rss"], footprint=stats["footprint"])
+                if stats["count"] != len(webkit) + 1:
+                    raise RuntimeError("采样进程发生变化")
+                event.update(rss=stats["rss"], footprint=stats["footprint"], processes=stats["count"])
             print(json.dumps(event, ensure_ascii=False), flush=True)
             if phase == "done":
                 return

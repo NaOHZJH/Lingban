@@ -48,6 +48,8 @@ const config = {
       if (!id.endsWith("/src/pet/Pet.svelte")) return;
       const start = "void load().catch(fail);";
       if (!code.includes(start)) throw Error("找不到桌宠启动入口");
+      if (process.argv.includes("--soak")) return code.replace(start, `
+        import("/tests/soak.mjs").then(({ run }) => run(player, ${JSON.stringify(endpoint)}, characters));`);
       if (overhead) return code
         .replace("async function checkCursor() {", "async function checkCursor() { if (globalThis.stopCursor) return;")
         .replace(start, `import("/tests/overhead.mjs").then(({ run }) =>
