@@ -59,6 +59,11 @@ export async function live2d(canvas: HTMLCanvasElement, url: string): Promise<Pe
       async render(now) {
         model.update(Math.max(0, Math.min(100, now - last)));
         last = now;
+        const width = canvas.clientWidth;
+        if (width && width !== canvas.width) {
+          surface.renderer.resolution = width / size;
+          surface.renderer.resize(size, size);
+        }
         surface.renderer.render(model);
         surface.capture();
       },

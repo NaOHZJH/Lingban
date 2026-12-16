@@ -3,9 +3,10 @@
 
   import { onMount } from "svelte";
   import { listen, emitTo } from "@tauri-apps/api/event";
+  import { scales } from "./lib/renderer/scale";
   import { characters, type Status } from "./lib/renderer/types";
 
-  let status = $state<Status>({ id: "", loading: true, error: "" });
+  let status = $state<Status>({ scale: 100, id: "", loading: true, error: "" });
   onMount(() => {
     const subscription = listen<Status>("character-status", e => status = e.payload);
     void subscription.then(() => emitTo("pet", "query-character"));
@@ -34,6 +35,13 @@
   </div>
   {#if status.loading}<p>正在加载角色…</p>{/if}
   {#if status.error}<p role="alert">{status.error}</p>{/if}
+  <h2>桌宠大小</h2>
+  <div class="characters" role="group" aria-label="桌宠大小">
+    {#each scales as scale}
+      <button disabled={status.loading} aria-pressed={status.scale === scale}
+        onclick={() => emitTo("pet", "set-pet-scale", scale)}>{scale}%</button>
+    {/each}
+  </div>
   <h2>IPC 验证</h2>
 
   <form class="row" onsubmit={greet}>
@@ -80,6 +88,8 @@
     padding: 8px 10px;
     font: inherit;
   }
+
+  button[aria-pressed="true"] { background: #284a96; color: white; }
 
   button {
     padding: 8px 14px;

@@ -39,6 +39,7 @@ pub fn run() {
             chat::cancel_chat,
             windows::pet_menu,
             windows::cursor,
+            windows::set_pet_scale,
             windows::passthrough,
             windows::show_chat
         ])

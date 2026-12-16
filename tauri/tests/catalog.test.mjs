@@ -34,3 +34,14 @@ test("旧模型的视线、头部和呼吸参数兼容，已有标准参数优�
   ids.add("ParamEyeBallX");
   assert.equal(parameterId(ids, "ParamEyeBallX"), "ParamEyeBallX");
 });
+
+test("五档缩放共用模型坐标，异常偏好恢复默认", async () => {
+  const { scales, parseScale, canvasPoint } = await import("../src/lib/renderer/scale.ts");
+  for (const scale of scales) {
+    assert.equal(parseScale(String(scale)), scale);
+    const width = 320 * scale / 100;
+    const rect = { left: 20, top: 30, width, height: width };
+    assert.deepEqual(canvasPoint(20 + width / 4, 30 + width / 2, rect, 320), [80, 160]);
+  }
+  for (const raw of [null, "", "bad", 55, 999]) assert.equal(parseScale(raw), 100);
+});

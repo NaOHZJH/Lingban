@@ -1,10 +1,11 @@
+import type { Scale } from "./scale";
 import type { Character } from "./catalog";
 
 declare const __CHARACTERS__: Character[];
 export const characters = __CHARACTERS__;
 export const selectionKey = "lingban.character";
 export type Emotion = "happy" | "neutral" | "sad" | "curious";
-export type Status = { id: string; loading: boolean; error: string };
+export type Status = { scale: Scale; id: string; loading: boolean; error: string };
 export const size = 320;
 
 export interface PetRenderer {
