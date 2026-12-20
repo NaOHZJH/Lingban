@@ -259,6 +259,7 @@ void test_duplicate_message_error_keeps_request() {
   const auto* error = FindEvent(errors, client::ControllerEvent::Type::kError);
   CHECK(error != nullptr && error->error_scope == client::ErrorScope::kMessage);
   CHECK(error != nullptr && error->error_code == client::ErrorCode::kDuplicateRequest);
+  CHECK(error != nullptr && error->keeps_active_request);
   CHECK(controller.has_active_request());
 
   controller.HandleBackendEvent(TextEvent(
@@ -285,6 +286,7 @@ void test_message_error_rejects_active_request() {
   const auto events = Drain(controller);
   const auto* error = FindEvent(events, client::ControllerEvent::Type::kError);
   CHECK(error != nullptr && error->retryable);
+  CHECK(error != nullptr && !error->keeps_active_request);
   CHECK(!controller.has_active_request());
 
   const std::size_t sent_before = fake.sent.size();
@@ -306,6 +308,7 @@ void test_request_error_terminates_without_done() {
   const auto events = Drain(controller);
   const auto* error = FindEvent(events, client::ControllerEvent::Type::kError);
   CHECK(error != nullptr && error->error_scope == client::ErrorScope::kRequest);
+  CHECK(error != nullptr && !error->keeps_active_request);
   CHECK(!HasEvent(events, client::ControllerEvent::Type::kDone));
   CHECK(!controller.has_active_request());
   CHECK(controller.SendText("retry manually"));

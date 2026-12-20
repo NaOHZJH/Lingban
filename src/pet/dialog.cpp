@@ -131,7 +131,7 @@ namespace
     }
 
     // 系统「透明效果」关闭时 DWM 材质会被画成纯色, 这种情况直接走 layered 半透明
-    bool transparencyEnabled()
+    [[maybe_unused]] bool transparencyEnabled()
     {
         HKEY key = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
@@ -239,7 +239,8 @@ namespace
         if (result != SendResult::kSent)
             return; // 输入保留; 忙碌/校验失败不在气泡里提示
         historyText += L"我：" + text + L"\r\n"; // 输入只进历史, 气泡仍只显示回复
-        refreshHistory();
+        if (IsWindowVisible(historyWindow))
+            refreshHistory();
         SetWindowTextW(inputEdit, L"");
         growInput(); // WM_SETTEXT 不一定发 EN_CHANGE, 自己把输入窗收回一行
     }
@@ -448,7 +449,11 @@ namespace
     {
         const DWORD corner = 2; // DWMWCP_ROUND
         if (FAILED(DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner))))
-            SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2), TRUE);
+        {
+            HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
+            if (region && !SetWindowRgn(hwnd, region, TRUE))
+                DeleteObject(region); // 成功时系统接管
+        }
     }
 } // namespace
 
@@ -681,17 +686,20 @@ void Dialog::replyChunk(const std::wstring &text)
     replyOpen = true;
 }
 
-void Dialog::replyEnd()
+std::wstring Dialog::replyEnd()
 {
     if (bubbleEdit == nullptr || replyOpen == false)
-        return;
+        return {};
     replyOpen = false;
     if (replyBuffer.empty() == false)
     {
-        historyText += petNameText + L"：" + replyBuffer + L"\r\n\r\n";
-        replyBuffer.clear();
-        refreshHistory();
+        historyText.append(petNameText).append(L"：").append(replyBuffer).append(L"\r\n\r\n");
+        if (IsWindowVisible(historyWindow))
+            refreshHistory();
     }
+    std::wstring reply;
+    reply.swap(replyBuffer);
+    return reply;
 }
 
 void Dialog::showHistory()

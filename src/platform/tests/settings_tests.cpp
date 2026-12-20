@@ -179,6 +179,12 @@ int main(int argc, char** argv)
     { std::ofstream f(paths.root / "settings.rollback", std::ios::binary); f << recovered.snapshot; }
     { std::ofstream f(paths.root / "settings.pending"); f << "{}"; }
     { std::ofstream f(paths.settings); f << "partial = true\n"; }
+    HANDLE journal = CreateFileW((paths.root / "settings.pending").c_str(), GENERIC_READ,
+                                 FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(journal != INVALID_HANDLE_VALUE);
+    check(!load(paths).loadError.empty());
+    check(exists(paths.root / "settings.rollback"));
+    CloseHandle(journal);
     auto afterCrash = load(paths);
     check(afterCrash.loadError.empty() && afterCrash.snapshot == recovered.snapshot);
     check(!exists(paths.root / "settings.rollback"));

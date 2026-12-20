@@ -1,8 +1,10 @@
 #pragma once
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <vector>
 #include "log.hpp"
 
@@ -29,6 +31,15 @@ private:
     unsigned int program = 0;
     unsigned int vao = 0;
     unsigned int vbo = 0;
+    int mixLocation = -1;
+    int flipLocation = -1;
+
+    struct Readback;
+    std::unique_ptr<Readback> readback;
+    void updateLayer();
+    bool collect();
+    void readDirect();
+    void fallback();
 
     Log &logger;
 
@@ -42,7 +53,9 @@ public:
     void releaseTexture(unsigned int texture); // 纹理缓存淘汰时归还显存
     void draw(unsigned int texture, unsigned int next = 0, float mix = 0.0f, bool flip = false);
     unsigned int blendTexture(unsigned int a, unsigned int b, float mix); // 预乘 alpha 线性混合, 烘焙中间帧用
-    void swapBuffers();
+    // 每个 tick 都调用，即使纹理未变化也要收取上次提交的最后一帧。
+    void present(unsigned int texture, unsigned int next, float mix, bool flip);
+    void waitForNextTick(std::chrono::steady_clock::time_point deadline);
     void resize(int logicalWidth, int logicalHeight, double scale); // card.conf 的 [window], 仅启动时应用
     void pollEvents()
     {

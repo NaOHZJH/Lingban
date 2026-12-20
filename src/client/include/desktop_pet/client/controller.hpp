@@ -49,6 +49,7 @@ struct ControllerEvent {
   std::string error_message;
   bool retryable = false;
   ErrorScope error_scope = ErrorScope::kMessage;
+  bool keeps_active_request = false;  // kError: the original request continues.
   BackendEvent::DisconnectReason disconnect_reason =
       BackendEvent::DisconnectReason::kNone;
   std::string disconnect_detail;

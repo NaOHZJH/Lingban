@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <vector>
 
 namespace
@@ -42,6 +43,9 @@ int main()
 #define check(expr) check_impl((expr), #expr, __LINE__)
 
     const std::vector<unsigned int> frames{10, 20};
+    check(interpolation::phase(-100, 100, 2, 3).index == 0);
+    check(interpolation::phase(std::numeric_limits<double>::infinity(), 100, 2, 3).mix == 0);
+    check(interpolation::phase(1e30, 100, 2, 3).index < 2);
     auto sample = interpolation::sample(frames, 100, 50, 3);
     check(sample.a == 10 && sample.b == 20 && sample.mix == 0.5f);
     sample = interpolation::sample(frames, 100, 150, 3);
@@ -97,6 +101,8 @@ int main()
         check(decoded.pixels[0] <= decoded.pixels[3] && decoded.pixels[1] <= decoded.pixels[3] &&
               decoded.pixels[2] <= decoded.pixels[3]); // 预乘后各通道不超过 alpha
         check(!decodeImageFile(pngDir / L"missing.png", decoded) && decoded.pixels.empty());
+        write(pngDir / L"empty.png", "");
+        check(!decodeImageFile(pngDir / L"empty.png", decoded) && decoded.pixels.empty());
     }
 
     // INI: 分节、默认合并、每动作覆盖、全局 fps、未知节 Warning

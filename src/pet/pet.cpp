@@ -11,13 +11,13 @@
 #include "include/dialog.hpp"
 #include "include/graphic.hpp"
 #include "include/persona_card.hpp"
+#include "include/reply_voice.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <random>
 #include <string>
-#include <thread>
 #include <utility>
 
 namespace
@@ -180,7 +180,13 @@ int main()
     const int width = graphic.getWidth();
     const int height = graphic.getHeight();
     Chat chat(logger, session, std::move(persona)); // 后台扫端口找 AI 服务, 找到前桌宠照常跑
-    Dialog dialog(window, logger, petName, [&chat](const std::wstring &text) { return chat.send(text); });
+    ReplyVoice voice(logger);
+    Dialog dialog(window, logger, petName, [&chat, &voice](const std::wstring &text) {
+        const auto result = chat.send(text);
+        if (result == SendResult::kSent)
+            voice.stop();
+        return result;
+    });
     if (dialog.getStatus() == false)
     {
         logger.error("Pet", "Dialog unavailable, double-click will do nothing");
@@ -199,10 +205,6 @@ int main()
     auto nextConfigCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     bool dragging = false;
     double lastX = 0, lastY = 0;
-    unsigned int shownFrame = 0;
-    bool shownFlip = false;
-    unsigned int shownNext = 0;
-    float shownMix = -1.0f;
     bool downBefore = false;
     bool rightDownBefore = false;
     double pressX = 0, pressY = 0;
@@ -294,10 +296,14 @@ int main()
         {
             GLFWmonitor *monitor = glfwGetPrimaryMonitor();
             int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
-            glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-            int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, std::max(areaX, areaX + areaW - width));
-            int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, std::max(areaY, areaY + areaH - height));
-            glfwSetWindowPos(window, nextX, nextY);
+            if (monitor)
+                glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
+            if (areaW > 0 && areaH > 0)
+            {
+                int nextX = std::clamp(winX + (int)(screenX - lastX), areaX, std::max(areaX, areaX + areaW - width));
+                int nextY = std::clamp(winY + (int)(screenY - lastY), areaY, std::max(areaY, areaY + areaH - height));
+                glfwSetWindowPos(window, nextX, nextY);
+            }
             lastX = screenX, lastY = screenY;
         }
 
@@ -310,15 +316,21 @@ int main()
         }
 
         dialog.follow(); // 气泡和输入框跟着桌宠走
-        chat.pump([&dialog, &pendingEmotion, &logger](const Chat::Event &event) {
+        chat.pump([&dialog, &pendingEmotion, &logger, &voice](const Chat::Event &event) {
             switch (event.type)
             {
             case Chat::Event::Type::kTextDelta:
                 dialog.replyChunk(event.text);
                 break;
             case Chat::Event::Type::kDone:
-                dialog.replyEnd();
+            {
+                const auto replyText = dialog.replyEnd();
+                if (event.completed && !replyText.empty())
+                    voice.play(utf8FromWide(replyText));
+                if (!event.completed)
+                    pendingEmotion.clear();
                 break;
+            }
             case Chat::Event::Type::kError:
                 pendingEmotion.clear();
                 dialog.replyEnd(); // 回复写到一半出错时先把这行收尾
@@ -447,20 +459,11 @@ int main()
                 walkPhaseMs = wander.traveledPx / stridePx * clipMs;
         }
         const unsigned int frame = walkPhaseMs >= 0.0 ? anime.update(walkPhaseMs) : anime.update();
-        if (frame != shownFrame || flip != shownFlip || anime.nextTexture() != shownNext || anime.mixFactor() != shownMix) // 换帧或换朝向才重绘/回读, 否则白烧 CPU
-        {
-            shownFrame = frame;
-            shownNext = anime.nextTexture();
-            shownMix = anime.mixFactor();
-            shownFlip = flip;
-            graphic.clear();
-            graphic.draw(frame, shownNext, shownMix, flip);
-            graphic.swapBuffers();
-        }
+        graphic.present(frame, anime.nextTexture(), anime.mixFactor(), flip);
         graphic.pollEvents();
         const auto tick = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double, std::milli>(anime.tickMs()));
-        std::this_thread::sleep_until(now + tick);
+        graphic.waitForNextTick(now + tick);
     }
     return 0;
 }

@@ -205,7 +205,7 @@ void ConversationController::HandleError(const ServerMessage& message) {
       (!message.session_id.has_value() ||
        *message.session_id == active_session_id_);
 
-  const auto emit_error = [&] {
+  const auto emit_error = [&](bool keeps_active) {
     ControllerEvent out;
     out.type = ControllerEvent::Type::kError;
     out.session_id = message.session_id;
@@ -214,6 +214,7 @@ void ConversationController::HandleError(const ServerMessage& message) {
     out.error_message = message.error_message;
     out.retryable = message.retryable;
     out.error_scope = message.error_scope;
+    out.keeps_active_request = keeps_active;
     Emit(std::move(out), true);
   };
 
@@ -223,21 +224,19 @@ void ConversationController::HandleError(const ServerMessage& message) {
     if (!matches_active) {
       return;
     }
-    emit_error();
+    emit_error(false);
     pending_.clear();
     ClearActive();
     return;
   }
 
-  emit_error();
   // Message-level errors never end another request. A duplicate request id is
   // the explicit special case: the original request with that id keeps running.
-  if (!matches_active || message.error_code == ErrorCode::kDuplicateRequest) {
-    return;
-  }
-  if (message.error_code == ErrorCode::kRequestNotFound) {
-    // This rejects cancel, not the original input. Keep filtering after Stop
-    // and wait for the original request's terminal or disconnection.
+  // REQUEST_NOT_FOUND rejects cancel, not the original input.
+  const bool keep = !matches_active || message.error_code == ErrorCode::kDuplicateRequest ||
+                    message.error_code == ErrorCode::kRequestNotFound;
+  emit_error(keep && has_active_request());
+  if (keep) {
     return;
   }
   pending_.clear();

@@ -42,7 +42,8 @@ namespace
                 continue;
             cleanup.handles.push_back(socketHandle);
             u_long nonBlocking = 1;
-            ioctlsocket(socketHandle, FIONBIO, &nonBlocking);
+            if (ioctlsocket(socketHandle, static_cast<long>(FIONBIO), &nonBlocking) == SOCKET_ERROR)
+                continue;
             sockaddr_in address{};
             address.sin_family = AF_INET;
             address.sin_port = htons((u_short)port);
@@ -65,8 +66,7 @@ namespace
                     continue;
                 int error = 0;
                 int size = sizeof(error);
-                getsockopt(sockets[i], SOL_SOCKET, SO_ERROR, (char *)&error, &size);
-                if (error == 0)
+                if (getsockopt(sockets[i], SOL_SOCKET, SO_ERROR, (char *)&error, &size) == 0 && error == 0)
                     open.push_back(ports[i]);
             }
         }
@@ -152,7 +152,7 @@ void Chat::pump(const Handler &handler)
     const auto flush = [&] {
         if (text.empty() == false)
         {
-            handler(Event{Event::Type::kTextDelta, text});
+            handler(Event{Event::Type::kTextDelta, std::move(text), {}});
             text.clear();
         }
     };
@@ -170,12 +170,18 @@ void Chat::pump(const Handler &handler)
         case desktop_pet::client::ControllerEvent::Type::kDone:
             state_ = State::kIdle;
             flush();
-            handler(Event{Event::Type::kDone, {}});
+            handler(Event{Event::Type::kDone, {}, {},
+                          event.done_status == desktop_pet::client::DoneStatus::kCompleted});
             break;
         case desktop_pet::client::ControllerEvent::Type::kError:
+            if (event.keeps_active_request)
+            {
+                logger.warning("Chat", event.error_message);
+                break;
+            }
             state_ = State::kIdle;
             flush();
-            handler(Event{Event::Type::kError, utf16FromUtf8(event.error_message)});
+            handler(Event{Event::Type::kError, utf16FromUtf8(event.error_message), {}});
             break;
         case desktop_pet::client::ControllerEvent::Type::kDisconnected:
             state_ = State::kIdle;
@@ -195,7 +201,7 @@ void Chat::pump(const Handler &handler)
     if (lost)
     {
         dropConnection();
-        handler(Event{Event::Type::kDisconnected, {}});
+        handler(Event{Event::Type::kDisconnected, {}, {}});
         startScan();
     }
 }
@@ -205,7 +211,9 @@ void Chat::startScan()
     if (scanner.joinable())
         scanner.join(); // 找到后端的那次扫描已自行退出, 这里只是收线程
     stop = false;
-    scanner = std::thread([this] {
+    // 旧连接的关闭握手可能需要等待，交给扫描线程回收。
+    scanner = std::thread([this, previous = std::move(backend)]() mutable {
+        previous.reset();
         while (!stop)
         {
             try { scanLoop(); return; }
@@ -276,7 +284,6 @@ void Chat::scanLoop()
                     continue;
                 }
             }
-            candidate->events().Push(event, true); // 留给主线程喂 controller
             {
                 std::lock_guard<std::mutex> lock(handoffMutex);
                 pending = std::move(candidate);
@@ -308,6 +315,10 @@ void Chat::adopt()
     desktop_pet::client::ControllerOptions options;
     options.session_id = sessionId;
     controller = std::make_unique<desktop_pet::client::ConversationController>(std::move(transport), options);
+    // 扫描线程已消费连接事件。必须先恢复连接状态，再读取可能已排队的断线事件。
+    desktop_pet::client::BackendEvent connectedEvent;
+    connectedEvent.type = desktop_pet::client::BackendEvent::Type::kConnected;
+    controller->HandleBackendEvent(connectedEvent);
     sessionId = controller->session_id(); // 首连生成, 重连沿用
 }
 
@@ -315,7 +326,6 @@ void Chat::dropConnection()
 {
     state_ = State::kIdle;
     controller.reset();
-    backend.reset();
 }
 
 void Chat::setNotice(std::wstring text)

@@ -129,26 +129,12 @@ Anime::Anime(Graphic &graphic, Log &logger, const std::filesystem::path &directo
 
 namespace
 {
-    constexpr std::size_t kPrefetchFrames = 4;  // 后台预取深度: 约 40~80ms 的余量
     constexpr std::size_t kMaxLoaderQueue = 64; // 动作乱切时丢掉最老的请求
 } // namespace
 
-// 命中缓存就返回贴图; 缺帧交给后台解码, 本帧保持上一帧
-unsigned int Anime::textureAt(Clip &clip, std::size_t index)
+unsigned int Anime::textureAt(const Frame &frame)
 {
-    Frame &frame = clip.frames[index];
-    if (frame.failed)
-        return 0;
-    if (frame.hash != 0)
-    {
-        if (const auto it = textures.find(frame.hash); it != textures.end())
-        {
-            it->second.lastUsed = ++textureClock;
-            return it->second.texture;
-        }
-    }
-    requestTexture(frame);
-    return 0;
+    return frame.failed || frame.hash == 0 ? 0 : textures.get(frame.hash);
 }
 
 void Anime::requestTexture(Frame &frame)
@@ -174,18 +160,16 @@ void Anime::requestTexture(Frame &frame)
 }
 
 // 只排队不等待: 缺的帧由后台解码, 主线程下一 tick 再来取
-void Anime::prefetchFrom(Clip &clip, std::size_t index)
+void Anime::prefetchFrom(Clip &clip, std::size_t index, std::size_t ready)
 {
-    if (clip.frames.empty())
-        return;
-    for (std::size_t i = 0; i < kPrefetchFrames; ++i)
+    // 首帧就绪后，sample 已包含在本轮预取窗口内，跳过已经查询的帧。
+    const auto depth = TextureCache::prefetchDepth(textureCapacity, clip.frames.size(),
+                                                   ready ? 0 : sample.a, ready ? 0 : sample.b);
+    for (std::size_t i = ready; i < depth; ++i)
     {
         Frame &frame = clip.frames[(index + i) % clip.frames.size()];
-        if (frame.failed)
-            continue;
-        if (frame.hash != 0 && textures.count(frame.hash) != 0)
-            continue;
-        requestTexture(frame);
+        if (!frame.failed && !textureAt(frame))
+            requestTexture(frame);
     }
 }
 
@@ -240,53 +224,19 @@ void Anime::applyDecoded(DecodedFrame &decoded)
         return;
     }
     frame.hash = decoded.image.hash;
-    if (const auto it = textures.find(frame.hash); it != textures.end()) // 重复内容已在缓存里
-    {
-        it->second.lastUsed = ++textureClock;
-        return;
-    }
-    const unsigned int texture = graphic.uploadTexture(decoded.image);
+    const auto texture = textures.load(frame.hash, [&] { return graphic.uploadTexture(decoded.image); });
     if (texture == 0)
     {
         frame.failed = true;
         logger.error("Anime", "Failed to upload " + utf8(frame.file));
         return;
     }
-    textures.emplace(frame.hash, CachedTexture{texture, 0}); // 0: 预取还没播过, 淘汰时优先
     evictTextures();
-}
-
-bool Anime::isPinned(unsigned int texture) const
-{
-    return texture != 0 && (texture == pinned[0] || texture == pinned[1]);
 }
 
 void Anime::evictTextures()
 {
-    while (textures.size() > textureCapacity)
-    {
-        auto victim = textures.end();
-        // 先淘汰已经播过的, 把预取但还没播的留到下一帧
-        for (auto it = textures.begin(); it != textures.end(); ++it)
-        {
-            if (isPinned(it->second.texture) || it->second.lastUsed == 0)
-                continue;
-            if (victim == textures.end() || it->second.lastUsed < victim->second.lastUsed)
-                victim = it;
-        }
-        if (victim == textures.end()) // 全是预取帧: 丢最老的一个
-            for (auto it = textures.begin(); it != textures.end(); ++it)
-            {
-                if (isPinned(it->second.texture))
-                    continue;
-                if (victim == textures.end() || it->second.lastUsed < victim->second.lastUsed)
-                    victim = it;
-            }
-        if (victim == textures.end())
-            return; // 全被钉住: 不淘汰
-        graphic.releaseTexture(victim->second.texture);
-        textures.erase(victim);
-    }
+    textures.trim(textureCapacity, sample.a, sample.b, [this](unsigned id) { graphic.releaseTexture(id); });
 }
 
 void Anime::stopLoader()
@@ -306,9 +256,7 @@ void Anime::stopLoader()
 Anime::~Anime()
 {
     stopLoader();
-    for (const auto &[hash, entry] : textures)
-        graphic.releaseTexture(entry.texture);
-    textures.clear();
+    textures.trim(0, 0, 0, [this](unsigned id) { graphic.releaseTexture(id); });
 }
 
 bool Anime::reloadConfig()
@@ -370,7 +318,7 @@ void Anime::play(const std::string &action)
     currentAction = action;
     frameMs = durations.at(action);
     clipStart = std::chrono::steady_clock::now();
-    pinned[0] = pinned[1] = 0;
+    // 新动作缺帧时仍会返回 sample，等替换成功再解除旧贴图的保护。
     prefetchFrom(*current, 0); // 新动作先把前几帧排上队
 }
 
@@ -389,18 +337,16 @@ unsigned int Anime::update(double elapsedMs)
 
     const std::size_t count = current->frames.size();
     const interpolation::Phase p = interpolation::phase(elapsedMs, frameMs, count, steps);
-    const unsigned int a = textureAt(*current, p.index);
+    const unsigned int a = textureAt(current->frames[p.index]);
     if (a == 0) // 后台还没解好: 保持上一帧, 下一 tick 再取
     {
         prefetchFrom(*current, p.index);
         drainDecoded();
         return sample.a;
     }
-    const unsigned int b = steps > 0 && count > 1 ? textureAt(*current, p.next) : 0;
-    pinned[0] = a;
-    pinned[1] = b;
+    const unsigned int b = steps > 0 && count > 1 ? textureAt(current->frames[p.next]) : 0;
     sample = {a, b, b != 0 ? p.mix : 0.0f};
-    prefetchFrom(*current, p.index);
+    prefetchFrom(*current, p.index, b ? 2 : 1);
     drainDecoded(); // 上传放到取帧之后, 淘汰不会碰到正在画的贴图
     return sample.a;
 }

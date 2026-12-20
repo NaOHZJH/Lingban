@@ -202,6 +202,7 @@ inline Score schedule(std::span<const Unit> units, Options options = {})
 template <class Sink> void render(const Score& score, Sink sink)
 {
     auto o = score.options;
+    o.validate(); // Score is public and may have been edited after scheduling.
     std::vector<int16_t> pcm(o.block);
     size_t used = 0;
     auto emit   = [&](int16_t sample)
@@ -214,7 +215,8 @@ template <class Sink> void render(const Score& score, Sink sink)
         }
     };
     const double per_ms = o.rate / (1000 * o.speed);
-    const double alpha  = 1 - std::exp(-6.283185307179586 * 4000 / o.rate);
+    // Two cascaded 2.5 kHz one-poles soften square edges without ringing.
+    const double alpha  = 1 - std::exp(-6.283185307179586 * 2500 / o.rate);
     for (const auto& frame : score.frames)
     {
         const auto& [s, n, begin, end] = frame;
@@ -226,7 +228,7 @@ template <class Sink> void render(const Score& score, Sink sink)
         }
         const double fade  = std::min(per_ms, (n - 1) / 23.0);
         const double glide = std::min(30 * per_ms, (end - begin) / 2.0);
-        double phase = 0, filtered = 0;
+        double phase = 0, first = 0, second = 0;
         for (uint32_t i = 0; i < n; ++i)
         {
             double hz   = 130;
@@ -253,8 +255,9 @@ template <class Sink> void render(const Score& score, Sink sink)
                 phase -= 1;
             if (o.lowpass)
             {
-                filtered += alpha * (wave - filtered);
-                wave = filtered;
+                first += alpha * (wave - first);
+                second += alpha * (first - second);
+                wave = second;
             }
             double env =
                 std::min({1., i / (8 * fade), (n - 1 - i) / (15 * fade)});

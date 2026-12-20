@@ -131,7 +131,7 @@ void stopPet(Process &pet, Log &logger)
 bool startService(Process &service, Job &job, Log &logger, const std::filesystem::path &dir,
                   int &servicePort)
 {
-    // 起得来但要 0.7s 内就退出, 基本是没装好或配置有问题: 记一笔, 不再试下一个位置
+    // 进程退出由平台消息循环监视，无需在启动路径阻塞等待。
     const auto spawn = [&](const std::wstring &command, const std::filesystem::path &workdir,
                            const std::string &how) {
         if (service.start(command, workdir) == false)
@@ -142,8 +142,6 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
                            "AI service started but could not join the job object (error " +
                                std::to_string(GetLastError()) + "); it may outlive platform");
         logger.info("Platform", "AI service: " + how);
-        if (service.wait(700))
-            logger.warning("Platform", "AI service exited right after start, check config.toml and ai_service install");
         return true;
     };
 
@@ -151,6 +149,11 @@ bool startService(Process &service, Job &job, Log &logger, const std::filesystem
     if (job.terminate() == false)
         logger.warning("Platform", "Failed to terminate the previous service job");
     servicePort = freePort();
+    if (servicePort == 0)
+    {
+        logger.error("Platform", "No available AI service port in 8000-8010");
+        return false;
+    }
     const std::wstring port = L" --port " + std::to_wstring(servicePort);
     // settings.conf 与 Lingban.exe 同目录, 服务与设置界面读同一份
     const std::wstring config = L" --config " + quotePath(dir / L"settings.conf");

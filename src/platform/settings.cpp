@@ -39,7 +39,7 @@ void writeFile(const std::filesystem::path& path, const std::string& text)
 {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << text;
-    out.flush();
+    out.close();
     if (!out) throw std::runtime_error("Cannot stage settings");
 }
 
@@ -68,15 +68,15 @@ void recover(const SettingsPaths& paths)
     if (!std::filesystem::exists(journal)) return;
     const auto backup = paths.root / L"settings.rollback";
     const auto staged = paths.root / L"settings.staged";
-    std::error_code ec;
     if (std::filesystem::exists(backup)) {
         writeFile(staged, bytes(backup));
         replaceFile(staged, paths.settings);
     } else {
-        std::filesystem::remove(paths.settings, ec);
+        std::filesystem::remove(paths.settings);
     }
-    std::filesystem::remove(journal, ec);
-    std::filesystem::remove(backup, ec);
+    // 清除标记失败时必须保留备份，否则下次恢复会误判为首次保存。
+    std::filesystem::remove(journal);
+    std::filesystem::remove(backup);
 }
 
 toml::table parseConfig(const std::string& text)
@@ -304,6 +304,7 @@ bool save(const SettingsPaths& paths, const Settings& settings, std::wstring& er
         writeFile(paths.root / L"settings.staged", text);
         const bool existed = std::filesystem::exists(paths.settings);
         if (existed) writeFile(paths.root / L"settings.rollback", bytes(paths.settings));
+        else std::filesystem::remove(paths.root / L"settings.rollback");
         const auto journal = paths.root / L"settings.pending";
         writeFile(paths.root / L"settings.pending.tmp", "{}");
         replaceFile(paths.root / L"settings.pending.tmp", journal);

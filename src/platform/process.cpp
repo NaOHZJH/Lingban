@@ -106,8 +106,8 @@ int freePort()
 {
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
-        return 8000;
-    int result = 8000;
+        return 0;
+    int result = 0;
     for (int port = 8000; port <= 8010; ++port)
     {
         const SOCKET socketHandle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

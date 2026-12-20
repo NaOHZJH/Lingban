@@ -13,6 +13,7 @@
 #include "log.hpp"
 
 #include <filesystem>
+#include <future>
 #include <string>
 
 namespace
@@ -86,21 +87,37 @@ int main()
 
     bool quit = false;
     int serviceRestarts = 0; // 用户确认：服务崩溃后最多自动重启 3 次
+    std::future<void> restart;
+    bool reopenSettings = false;
+    const auto finishRestart = [&] {
+        try { restart.get(); }
+        catch (const std::exception &error) { logger.error("Platform", error.what()); }
+    };
     SettingsWindow window(logger, paths, assets, [&](const Settings &saved) {
         const bool restartService = serviceSettingsChanged(settings, saved);
         const bool restartPet = settings.pet.lexically_normal() != saved.pet.lexically_normal();
         settings = saved;
-        // 切换形象按确认行为会重启服务（内存会话不保留）
-        if (restartPet)
-            platform::stopPet(pet, logger);
-        if (restartService)
+        if (!restartService && !restartPet)
+            return;
+        // 重启期间工作线程独占子进程句柄，托盘线程继续处理消息。
+        const auto apply = [&, restartPet, restartService] {
+            if (restartPet)
+                platform::stopPet(pet, logger);
+            if (restartService)
+            {
+                platform::stopService(service, servicePort, logger);
+                platform::startService(service, serviceJob, logger, dir, servicePort);
+                serviceRestarts = 0;
+            }
+            if (restartPet)
+                startPet();
+        };
+        try { restart = std::async(std::launch::async, apply); }
+        catch (const std::system_error &error)
         {
-            platform::stopService(service, servicePort, logger);
-            platform::startService(service, serviceJob, logger, dir, servicePort);
-            serviceRestarts = 0; // 用户主动改配置后重新给 3 次机会
+            logger.warning("Platform", error.what());
+            apply();
         }
-        if (restartPet)
-            startPet();
     });
 
     // 没有可用密钥时服务必然起不来, 先提示再进设置, 免得用户以为程序坏了
@@ -112,7 +129,12 @@ int main()
             window.open();
     }
 
-    Tray tray(logger, [&] { window.open(); }, [&] { quit = true; });
+    Tray tray(logger, [&] {
+        if (restart.valid())
+            reopenSettings = true;
+        else
+            window.open();
+    }, [&] { quit = true; });
     if (tray.getStatus() == false)
         logger.error("Platform", "Tray unavailable");
 
@@ -122,15 +144,25 @@ int main()
     MSG message{};
     while (quit == false)
     {
-        const HANDLE petHandle = pet.native();
-        const HANDLE serviceHandle = service.native();
+        if (restart.valid() && restart.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
+        {
+            finishRestart();
+            if (reopenSettings)
+            {
+                reopenSettings = false;
+                window.open();
+            }
+        }
+        const HANDLE petHandle = restart.valid() ? nullptr : pet.native();
+        const HANDLE serviceHandle = restart.valid() ? nullptr : service.native();
         HANDLE waitHandles[2] = {};
         DWORD count = 0;
         if (petHandle != nullptr)
             waitHandles[count++] = petHandle;
         if (serviceHandle != nullptr)
             waitHandles[count++] = serviceHandle;
-        const DWORD waited = MsgWaitForMultipleObjects(count, count != 0 ? waitHandles : nullptr, FALSE, INFINITE,
+        const DWORD waited = MsgWaitForMultipleObjects(count, count != 0 ? waitHandles : nullptr, FALSE,
+                                                       restart.valid() ? 50 : INFINITE,
                                                        QS_ALLINPUT);
         if (waited < count)
         {
@@ -166,6 +198,8 @@ int main()
     }
 
     // 先给桌宠机会自己收尾, 再结束服务, Job 句柄兜底
+    if (restart.valid())
+        finishRestart();
     platform::stopPet(pet, logger);
     platform::stopService(service, servicePort, logger);
     CoUninitialize();

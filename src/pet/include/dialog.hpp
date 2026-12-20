@@ -31,6 +31,6 @@ public:
     void showContextMenu();                      // 右键菜单: 历史对话 / 逐个气泡开关
     void showHistory();                          // 显示历史大气泡并刷新内容
     void replyChunk(const std::wstring &text);   // 流式回复片段, 不加换行
-    void replyEnd();                             // 一段回复结束, 补换行
+    std::wstring replyEnd();                    // 收尾并交出本轮文本，供语音播放
     bool getStatus() { return ready; }
 };

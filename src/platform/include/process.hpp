@@ -48,7 +48,7 @@ class Job
 // 给子进程的每个顶层窗口投自定义消息; 由子进程自己判断该不该退出
 void postToWindows(unsigned long processId, UINT message);
 
-// 8000-8010 里第一个能绑定的端口, pet 扫同一区间
+// 8000-8010 里第一个能绑定的端口, 失败返回 0
 // shortcut: 绑定后立刻释放, 与恰好抢占端口的程序存在竞态
 int freePort();
 

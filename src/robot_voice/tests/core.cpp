@@ -94,6 +94,14 @@ try
     CHECK(prosody(chinese("ba1"), Profile::C).head == 40);
     CHECK(prosody(chinese("fa1"), Profile::C).head == 60);
     auto units = analyze("妈麻马骂吗。Hello world!").units;
+    auto invalid = schedule(units);
+    invalid.options.block = 0;
+    try
+    {
+        pcm(invalid);
+        CHECK(false);
+    }
+    catch (const std::invalid_argument&) {}
     for (bool filter : {false, true})
     {
         Options opt{22051, 1.73, Profile::B, filter};
@@ -115,6 +123,29 @@ try
             pos += f.length;
         }
     }
+    // Pet playback keeps the same timing and most of the signal energy,
+    // while reducing the largest sample step of the raw square wave.
+    auto raw = pcm(schedule(units));
+    Options soft;
+    soft.lowpass = true;
+    auto smooth = pcm(schedule(units, soft));
+    CHECK(raw.size() == smooth.size());
+    auto stats = [](const auto& samples)
+    {
+        int step = 0, previous = 0;
+        double energy = 0;
+        for (int sample : samples)
+        {
+            step = std::max(step, std::abs(sample - previous));
+            energy += sample * sample;
+            previous = sample;
+        }
+        return std::pair{step, energy};
+    };
+    auto [rawStep, rawEnergy] = stats(raw);
+    auto [softStep, softEnergy] = stats(smooth);
+    CHECK(softStep < rawStep / 4);
+    CHECK(softEnergy > .75 * rawEnergy && softEnergy < rawEnergy);
     std::vector<Unit> many(10000, chinese("ma1"));
     CHECK(schedule(many, {22051, 1.73}).samples ==
           std::llround(1800. * 22051 / 1.73));

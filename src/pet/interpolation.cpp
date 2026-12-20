@@ -1,5 +1,6 @@
 #include "include/interpolation.hpp"
 #include <cmath>
+#include <limits>
 
 int interpolation::clampSteps(int steps)
 {
@@ -13,7 +14,9 @@ interpolation::phase(double elapsedMs, double frameMs, std::size_t count, int st
         return {};
 
     const double pos        = elapsedMs / (frameMs > 0.0 ? frameMs : 100.0);
-    const std::size_t index = (std::size_t)pos % count;
+    if (!(pos >= 0 && pos < static_cast<double>(std::numeric_limits<std::size_t>::max())))
+        return {};
+    const std::size_t index = static_cast<std::size_t>(pos) % count;
     const int pieces        = clampSteps(steps) + 1;
     if (count < 2 || pieces < 2) // 单帧 / 烘焙后: 逐帧切, 不混合
         return {index, index, 0.0f};

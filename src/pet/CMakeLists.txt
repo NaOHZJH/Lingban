@@ -64,8 +64,13 @@ if(NOT MINGW)
   target_link_libraries(desktop_pet_pet_core PUBLIC legacy_stdio_definitions)
 endif()
 
-add_executable(desktop_pet_pet pet.cpp)
-target_link_libraries(desktop_pet_pet PRIVATE desktop_pet_pet_core)
+add_executable(desktop_pet_pet pet.cpp reply_voice.cpp)
+target_link_libraries(desktop_pet_pet PRIVATE desktop_pet_pet_core winmm)
+add_custom_command(TARGET desktop_pet_pet POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${CMAKE_SOURCE_DIR}/src/robot_voice/data/UNICODE-LICENSE.txt"
+          "$<TARGET_FILE_DIR:desktop_pet_pet>/UNICODE-LICENSE.txt"
+  VERBATIM)
 if(WIN32)
   target_sources(desktop_pet_pet PRIVATE "${DESKTOP_PET_RC_FILE}")
 endif()
@@ -92,6 +97,18 @@ if(DESKTOP_PET_DEBUG_TARGETS)
 endif()
 
 if(DESKTOP_PET_TESTS_ENABLED)
+  add_executable(pixel_readback_tests tests/pixel_readback_tests.cpp)
+  target_link_libraries(pixel_readback_tests PRIVATE desktop_pet_pet_core)
+  desktop_pet_exclude_non_debug_configs(pixel_readback_tests)
+  add_test(NAME pixel_readback_tests COMMAND pixel_readback_tests)
+  set_tests_properties(pixel_readback_tests PROPERTIES CONFIGURATIONS Debug SKIP_RETURN_CODE 77)
+
+  add_executable(texture_cache_tests tests/texture_cache_tests.cpp)
+  target_compile_features(texture_cache_tests PRIVATE cxx_std_20)
+  desktop_pet_exclude_non_debug_configs(texture_cache_tests)
+  add_test(NAME texture_cache_tests COMMAND texture_cache_tests)
+  set_tests_properties(texture_cache_tests PROPERTIES CONFIGURATIONS Debug)
+
   add_executable(animation_tests tests/animation_tests.cpp)
   target_link_libraries(animation_tests PRIVATE desktop_pet_pet_core)
   desktop_pet_exclude_non_debug_configs(animation_tests)

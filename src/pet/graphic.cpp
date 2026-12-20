@@ -1,9 +1,11 @@
 #include "include/graphic.hpp"
-#include <glad/glad.h>
+#include "include/pixel_readback.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
-#include <iterator>
+#include <limits>
+#include <memory>
+#include <thread>
 #include <vector>
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
@@ -129,6 +131,46 @@ namespace
     }
 } // namespace
 
+// 一个未完成的回读即可覆盖两次 tick 之间的 GPU 工作。GPU 忙时保留已提交帧，
+// 不排队积压过期动画。所有 GL 操作都在窗口线程执行。
+struct Graphic::Readback
+{
+    struct Frame
+    {
+        GLuint texture, next;
+        float mix;
+        bool flip;
+        bool operator==(const Frame &) const = default;
+    };
+    Frame submitted{};
+    bool valid = false;
+    bool disabled = false;
+    PixelReadback pixels;
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                           TIMER_MODIFY_STATE | SYNCHRONIZE);
+
+    // 只改变本线程的等待精度，不调整系统时钟粒度。
+    void waitUntil(std::chrono::steady_clock::time_point deadline) const
+    {
+        using TimerUnits = std::chrono::duration<LONGLONG, std::ratio<1, 10000000>>;
+        const auto delay = std::chrono::duration_cast<TimerUnits>(deadline - std::chrono::steady_clock::now());
+        if (delay.count() <= 0)
+            return;
+        LARGE_INTEGER due{};
+        due.QuadPart = -delay.count();
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) &&
+            WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0)
+            return;
+        std::this_thread::sleep_until(deadline);
+    }
+
+    ~Readback()
+    {
+        if (timer)
+            CloseHandle(timer);
+    }
+};
+
 Graphic::Graphic(const char *title, Log &logger) : logger(logger)
 {
     errorLog = &logger;
@@ -155,8 +197,15 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     // DWM 合成的逐像素透明(GLFW_TRANSPARENT_FRAMEBUFFER 的 Win32 实现)随之失效, 整屏被清屏色盖住
     GLFWmonitor *monitor = glfwGetPrimaryMonitor();
     int areaX = 0, areaY = 0, areaW = 0, areaH = 0;
-    glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
-    const int side = areaH * 0.20; // 与原先一致: 屏幕高度 20%
+    if (monitor)
+        glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaW, &areaH);
+    if (areaW <= 0 || areaH <= 0)
+    {
+        logger.error("Graphic", "No usable primary monitor");
+        status = false;
+        return;
+    }
+    const int side = std::max(1, areaH / 5);
     width = height = side;
     window = glfwCreateWindow(width, height, title, nullptr, nullptr);
     if (window == nullptr)
@@ -196,6 +245,7 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
         return;
     }
     glReady = true;
+    readback = std::make_unique<Readback>();
 
     // 透明由 layered 窗口自己合成: 窗口在创建时已带 WS_EX_LAYERED(third_party/glfw 补丁),
     // 这里只需把回读的预乘 BGRA 交给 DWM
@@ -231,8 +281,8 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "uTex"), 0);
     glUniform1i(glGetUniformLocation(program, "uNext"), 1);
-    glUniform1f(glGetUniformLocation(program, "uMix"), 0.0f);
-    glUniform1f(glGetUniformLocation(program, "uFlip"), 0.0f);
+    mixLocation = glGetUniformLocation(program, "uMix");
+    flipLocation = glGetUniformLocation(program, "uFlip");
     glUseProgram(0);
 
     const float quad[] = {
@@ -270,6 +320,7 @@ Graphic::Graphic(const char *title, Log &logger) : logger(logger)
 
 Graphic::~Graphic()
 {
+    readback.reset(); // 必须先于 GLFW 上下文销毁
     destroyLayeredSurface();
     if (window != nullptr)
         glfwDestroyWindow(window);
@@ -306,24 +357,107 @@ void Graphic::resize(int logicalWidth, int logicalHeight, double scale)
     logger.info("Graphic", "Window " + std::to_string(width) + "x" + std::to_string(height));
 }
 
-void Graphic::swapBuffers()
+void Graphic::present(unsigned int texture, unsigned int next, float mix, bool flip)
 {
-    int width = 0, height = 0;
-    glfwGetFramebufferSize(window, &width, &height);
-    if (width != layered.width || height != layered.height) // DPI 或尺寸变化: 重建 DIB
+    auto &r = *readback;
+    int w = 0, h = 0;
+    glfwGetFramebufferSize(window, &w, &h);
+    if (w != layered.width || h != layered.height)
     {
-        if (!createLayeredSurface(glfwGetWin32Window(window), width, height))
+        r.pixels.reset();
+        r.valid = false;
+        if (!createLayeredSurface(glfwGetWin32Window(window), w, h))
             return;
     }
-    if (!layered.bits) return;
+    if (!layered.bits || !collect())
+        return;
 
-    glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, layered.bits); // 预乘 BGRA
+    const Readback::Frame frame{texture, next, mix, flip};
+    if (r.valid && frame == r.submitted)
+        return;
+    if (!r.valid)
+        glViewport(0, 0, w, h);
+    clear();
+    draw(texture, next, mix, flip);
+    const bool first = !r.valid;
+    r.submitted = frame;
+    r.valid = true;
+    if (first || r.disabled)
+    {
+        readDirect(); // 首帧和尺寸变化不延迟呈现
+        return;
+    }
 
+    if (!r.pixels.submit(w, h))
+        fallback();
+}
+
+bool Graphic::collect()
+{
+    auto &pixels = readback->pixels;
+    if (!pixels.pending())
+        return true;
+    const auto count = static_cast<std::size_t>(layered.width) * static_cast<std::size_t>(layered.height);
+    const auto result = pixels.collect({layered.bits, count});
+    if (result == PixelReadback::Result::Pending)
+        return false;
+    if (result == PixelReadback::Result::Ready)
+        updateLayer();
+    else
+        fallback();
+    return true;
+}
+
+void Graphic::waitForNextTick(std::chrono::steady_clock::time_point deadline)
+{
+    using namespace std::chrono;
+    auto &r = *readback;
+    if (r.pixels.pending())
+    {
+        int w = 0, h = 0;
+        glfwGetFramebufferSize(window, &w, &h);
+        // 消息处理期间可能已完成回读，或 DPI 已发生变化。
+        if (w == layered.width && h == layered.height && !collect() && r.timer)
+        {
+            // 小图通常第一次唤醒即可呈现，GPU 忙时再给一次机会。
+            // 不循环忙等，也不为迟到的 GPU 工作推迟下一个 tick。
+            for (auto delay : {microseconds(500), microseconds(1000)})
+            {
+                const auto now = steady_clock::now();
+                if (deadline - now <= delay + milliseconds(1))
+                    break;
+                r.waitUntil(now + delay);
+                if (collect())
+                    break;
+            }
+        }
+    }
+    r.waitUntil(deadline);
+}
+
+void Graphic::fallback()
+{
+    // 任何失败都停止异步读回。没有提交后续绘制，默认帧缓冲中仍是这帧。
+    logger.warning("Graphic", "Asynchronous readback failed; using direct BGRA readback");
+    readback->disabled = true;
+    readback->pixels.reset();
+    readDirect();
+}
+
+void Graphic::readDirect()
+{
+    glReadPixels(0, 0, layered.width, layered.height, GL_BGRA, GL_UNSIGNED_BYTE, layered.bits);
+    updateLayer();
+}
+
+void Graphic::updateLayer()
+{
     POINT source{0, 0};
-    SIZE size{width, height};
+    SIZE size{layered.width, layered.height};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     if (UpdateLayeredWindow(layered.window, nullptr, nullptr, &size, layered.dc, &source, 0, &blend, ULW_ALPHA) == FALSE)
     {
+        readback->valid = false;
         static bool warned = false; // 失败会表现为窗口不显示, 只报一次免得刷屏
         if (warned == false)
         {
@@ -341,23 +475,27 @@ void Graphic::clear()
 
 // 只做读盘/解码/预乘, 不碰 GL: 供后台线程预取
 bool decodeImageFile(const std::filesystem::path &path, DecodedImage &image)
+try
 {
     image = DecodedImage{};
     // 用 ifstream 读盘: stbi_load 的窄路径走 ACP, 中文素材目录会打不开
-    std::ifstream file(path, std::ios::binary);
-    std::vector<unsigned char> bytes;
-    if (file.is_open())
-        bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    if (bytes.empty())
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const std::streamoff length = file.tellg();
+    if (length <= 0 || length > (std::numeric_limits<int>::max)())
+        return false;
+    std::vector<unsigned char> bytes(static_cast<std::size_t>(length));
+    if (!file.seekg(0).read(reinterpret_cast<char *>(bytes.data()), length))
         return false;
     int components = 0;
-    stbi_uc *pixels = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &image.width, &image.height,
-                                            &components, 4); // 统一 RGBA, 透明底靠 alpha
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(bytes.data(), static_cast<int>(length), &image.width, &image.height,
+                              &components, 4), stbi_image_free);
     if (pixels == nullptr)
         return false;
     image.hash = contentHash(bytes);
-    image.pixels.assign(pixels, pixels + (std::size_t)image.width * image.height * 4);
-    stbi_image_free(pixels);
+    const auto size = static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4;
+    image.pixels.assign(pixels.get(), pixels.get() + size);
+    pixels.reset();
     for (std::size_t i = 0; i + 3 < image.pixels.size(); i += 4) // 预乘 alpha, 配合 GL_ONE 混合
     {
         const int alpha = image.pixels[i + 3];
@@ -366,6 +504,11 @@ bool decodeImageFile(const std::filesystem::path &path, DecodedImage &image)
         image.pixels[i + 2] = (unsigned char)(image.pixels[i + 2] * alpha / 255);
     }
     return true;
+}
+catch (const std::bad_alloc &)
+{
+    image = {};
+    return false;
 }
 
 unsigned int Graphic::uploadTexture(const DecodedImage &image)
@@ -405,6 +548,8 @@ void Graphic::releaseTexture(unsigned int texture)
 {
     if (!glReady || texture == 0)
         return;
+    if (texture == readback->submitted.texture || texture == readback->submitted.next)
+        readback->valid = false; // GL 可能把同一编号重新分配给不同内容
     glDeleteTextures(1, &texture);
 }
 
@@ -417,8 +562,8 @@ void Graphic::draw(unsigned int texture, unsigned int next, float mix, bool flip
     glBindTexture(GL_TEXTURE_2D, texture); // 四边形铺满窗口, 贴图直接拉伸到窗口大小
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, next != 0 ? next : texture); // 没有下一帧就重复当前帧, mix=0 时结果相同
-    glUniform1f(glGetUniformLocation(program, "uMix"), mix);
-    glUniform1f(glGetUniformLocation(program, "uFlip"), flip ? 1.0f : 0.0f); // 1 = 左右镜像
+    glUniform1f(mixLocation, mix);
+    glUniform1f(flipLocation, flip ? 1.0f : 0.0f); // 1 = 左右镜像
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);
@@ -428,17 +573,17 @@ unsigned int Graphic::blendTexture(unsigned int a, unsigned int b, float mix)
 {
     if (a == 0 || b == 0)
         return a;
-    int width = 0, height = 0;
+    int textureWidth = 0, textureHeight = 0;
     glBindTexture(GL_TEXTURE_2D, a);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
-    if (width <= 0 || height <= 0)
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &textureWidth);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &textureHeight);
+    if (textureWidth <= 0 || textureHeight <= 0)
         return a;
 
     unsigned int texture = 0;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, textureWidth, textureHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -454,7 +599,7 @@ unsigned int Graphic::blendTexture(unsigned int a, unsigned int b, float mix)
     glGetIntegerv(GL_VIEWPORT, viewport);
     if (complete)
     {
-        glViewport(0, 0, width, height);
+        glViewport(0, 0, textureWidth, textureHeight);
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f); // 预乘 alpha: 全透明必须是 0,0,0,0
         glClear(GL_COLOR_BUFFER_BIT);
         draw(a, b, mix);
