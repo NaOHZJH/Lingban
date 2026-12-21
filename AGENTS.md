@@ -2,14 +2,23 @@
 
 本文件是仓库内的执行约定，适用于所有在本仓库工作的代理与开发者。开始任务前先阅读本文件；涉及 Tauri 重写时，同时阅读仓库外的 `../claude_cache/Tauri_plan.md`。
 
+## Windows Codex 接手入口（2026-12-16）
+
+**仍在 Phase 0。下一项优先在 `perf/live2d-idle` 验证 WebView2 的混合绘制、重载和五档缩放。** 详细操作见 [Windows 验收清单](docs/live2d-windows-check.md)。仓库外规划不随 Git 同步，Windows 缺少该文件时可先按仓库内记录复测已有功能，涉及架构决策再核对原计划。
+
+1. 在根目录执行 `git status -sb`、`git fetch origin`、`git branch -vv`。保留本机未提交内容。用 `git branch -a --contains 8302961` 核对性能分支，用 `git branch -a --contains 4bb3d9b` 核对通用开发分支。若找不到提交，先确认 Mac 侧代码是否已推送，避免在旧版本重复实现。
+2. 交接时 Mac 本地 `perf/live2d-idle` 为 `8302961`，`dev/tauri2` 为 `4bb3d9b`。通用缩放在性能分支对应独立提交 `74a0f52`。性能专项继续在实验分支开发，通用功能继续在开发分支。不要为同步缩放合并整个实验分支。
+3. 先按第 3 节准备环境和素材，再按第 7 节复测。将 Windows 版本、WebView2 版本、显卡、系统 DPI、测试提交号、自动化与人工结果、未测项及阻塞原因记录到 `docs/live2d-windows-check.md`。macOS 数据仅供对照。
+
 ## 1. 项目现状与分支模型
 
-灵伴是 Windows/macOS 桌面 AI 桌宠。当前仓库同时存在两条客户端路线：
+灵伴是 Windows/macOS 桌面 AI 桌宠。Tauri 路线另有性能实验分支。
 
 | 分支 | 内容 | 规则 |
 | --- | --- | --- |
 | `main` | 现有 C++ 客户端（`src/client`、`src/pet`、`src/platform`、CMake、third_party） | 保留为回退与参考实现；不要从 Tauri 分支删除或改写它 |
 | `dev/tauri2` | Tauri 2 重写分支；C++ 客户端已移除 | 当前主要开发分支；验收后升为长期 `tauri` 分支 |
+| `perf/live2d-idle` | Tauri Live2D 性能实验、专用探针与报告 | Windows 性能复测入口，尚未合入开发分支 |
 
 重要约束：
 
@@ -60,7 +69,29 @@ docs/                    协议、技术约束、工作清单
 
 各平台每个功能都要同步验证，不得把 Windows 留到发布前集中处理。
 
-macOS 常用命令：
+### Windows 起步（PowerShell 7）
+
+安装 VS Build Tools 的 C++ 桌面开发组件、Windows SDK、Rust stable MSVC 工具链、WebView2 Runtime、Node 22.6+ 和 Python 3.13。先退出其他灵伴实例。下列命令从仓库根目录开始，已有可用虚拟环境时跳过创建步骤。
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[packaging]"
+.\.venv\Scripts\python.exe -m pip check
+Set-Location tauri
+npm ci
+npm run sidecar
+npm run check
+npm run test:renderer
+npm run build
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+```
+
+- Windows 需单独准备获授权的 `assets/_runtime/live2dcubismcore.min.js`、`assets/local-live2d/miku.model3.json` 和 `assets/local-live2d/miku_sample_t04.model3.json`。保留纹理、动作、物理等相对目录。以上文件均被 Git 忽略。新增后重启 Vite 或重新构建。缺少素材可先测 PNG、失败回退和服务生命周期，真实 Live2D 标为待测。
+- 在 `tauri/` 运行 `npm run dev`，打开 `http://localhost:1420/tests/renderer.html`。核对两套模型名称、各档命中、切回 PNG 和最终 PASS。只有 WebGL 圆形掩码通过时不能判定真实模型加载成功。退出当前 Vite 后再启动其他占用 1420 的测试。
+- **WebView2 真实窗口**使用 `cargo build --release --locked --manifest-path src-tauri/Cargo.toml` 配合 `node scripts/perf-server.mjs --transition`。按 [Windows 复测步骤](docs/live2d-windows-check.md) 在第二个终端隔离 LOCALAPPDATA 和 WebView2 数据目录并启动 Release 程序。此路径从 devUrl 加载探针，临时目录缺少 settings.conf 时服务未启动属预期。退出探针后用 `npm run tauri dev` 做实际交互复验。
+- **单文件与生命周期**使用 `npm run tauri -- build --debug --no-bundle`，再运行 `.\scripts\test-lifecycle.ps1`。该构建加载内嵌前端，不能用于上述 devUrl 探针。退出后用 `Get-Process lingban,ai_service -ErrorAction SilentlyContinue` 检查本轮残留。仅向隔离 mock 的端口设置 `$env:LINGBAN_MOCK_PORT`，再按第 6 节执行带忽略项的 Rust 测试。
+
+### macOS 常用命令
 
 ```bash
 # 终端若找不到 cargo
@@ -136,7 +167,7 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
 
 ### 双渲染器（WP0.9）
 
-- Vite 启动和构建时扫描 `assets/<角色>/` 下的 `frames.json` 和 `*.model3.json`，同目录两种格式可并存。增删入口后重启 Vite 或重新构建。角色设置只切换外观，选择保存在 WebView 的 localStorage。
+- Vite 启动和构建时扫描 `assets/<角色>/` 下的 `frames.json` 和 `*.model3.json`，同目录两种格式可并存。增删入口后重启 Vite 或重新构建。角色设置切换外观与桌宠大小，分别使用 WebView localStorage 的 `lingban.character` 和 `lingban.pet.scale` 保存。
 - 窗口交互共用 `PetRenderer` 接口。每次切换使用独立画布，首帧成功后再替换和释放旧播放器。保留 PNG 路径的独立运行能力及加载失败回退。透明穿透使用 PNG 像素或 WebGL 缩小掩码，Live2D HitArea 用于动作交互。
 - Live2D 只从 `assets/_runtime/live2dcubismcore.min.js` 加载可信 Core。模型资源使用角色目录内的相对路径。Vite 会复制 Git 忽略的本地素材到 dist，分发前检查授权并移除仅供测试的资源。
 - Rust 将协议 v0.1 的情绪值通过 `pet-emotion` 转发给桌宠，未知情绪回退为 `neutral`。渲染器无需读取对话内容或模型配置密钥。
@@ -165,13 +196,21 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
 - Windows 生命周期回归使用 PowerShell 7，在 `tauri/` 完成调试无打包构建后运行 `.\scripts\test-lifecycle.ps1`。覆盖正常关窗、启动中关窗、重复启动、服务异常恢复与上限、退避中关窗和主进程崩溃。
 - macOS 已验证透明穿透、拖动、单击动作、双击对话、右键菜单、中文输入、Rust WebSocket 流式回复与取消、断线和服务退出清理。当前关闭桌宠退出应用，辅助窗口关闭时隐藏，托盘行为留待后续实现。
 - WP0.9 已在 macOS 验证鱼与白龙切换、重启恢复、缺失 Core 回退和 WebGL 图形透明掩码。本地 Miku Free 和 Pro 已通过 macOS 真实模型加载、透明掩码和切回 PNG 验证，独立表情与局部 HitArea 仍待其他模型验证。Windows 需同步验证交互、对话和两种渲染器。
-- 保持 Phase 0。仍需复测帧率、空闲资源及打包单文件冷启动。开发环境源码启动的计时不能替代单文件验收。
+- 保持 Phase 0。macOS 已完成阶段性复测，空闲资源与单文件启动仍有差距。开发环境源码启动的计时不能替代单文件验收。
 
-### WP0.10 性能实验分支
+### WP0.10 实现边界与 Windows 验收顺序
 
-- `dev/tauri2` 保留真实模型兼容、首次点击修复和交互验证。性能优化、专用采样工具和实验报告集中在 `perf/live2d-idle`。
-- 实验分支已启用按需透明掩码与 20/15/10 FPS 动态调度。窗口外待机时启用网格合批。进入窗口、交互和掩码刷新使用原绘制路径。复测见该分支的 `docs/live2d-performance.md` 和 `docs/live2d-pipeline.md`。
-- macOS 已验证窗口外待机合批、恢复原绘制、同模型重载和五档缩放。尺寸测试使用 --release --sizes。Windows 复测见 docs/live2d-windows-check.md。空闲 CPU、内存峰值和单文件服务启动仍需跟进。
+1. **混合绘制**。窗口内、点击、非待机动作和情绪唤醒保持 20 FPS。指针离开且无交互 10 秒后降至 15 FPS，60 秒后降至 10 FPS。待机时只合并同状态、连续、无裁剪的网格，保留物理模拟，暂停该画布的 Pixi 交互调度。保留 Rust 全局坐标检测。窗口外合批帧有细微像素差异，不能直接用于透明命中。
+2. **首帧与交互**。进入窗口先用原绘制路径补绘并刷新掩码。两套模型的 `--transition` 输出应有 `idle < first`、`refresh=1`、`pixels=0`、`hits=0`、`ticker=[false,true]` 和最终 `done`。再分别离开 12 秒、65 秒，检查快速移入首次单击、拖动、透明穿透、右键、双击对话、中文选词和 Esc。macOS 的 acceptFirstMouse 不能替代 Windows 焦点测试。
+3. **角色重载**。Pixi 对同 URL 的纹理有共享缓存，最后一个使用者退出再释放。连续选择同一模型、Free 和 Pro 互换、切回鱼，检查空帧、上下文丢失、活动画布及缓存。两套模型缺少独立表情和局部 HitArea，这两项需另备素材。
+4. **资源与启动**。记录窗口可见性和指针位置。合计本次客户端及所属 WebView2 进程，注明 CPU 是否按单核 100% 归一化、内存指标和采样时长，单列 Python。分别测桌宠可交互与单文件服务首次 /health 成功。实验分支的 `perf-macos.py` 和 `measure-sidecar-macos.py` 依赖 macOS，Windows 需另行采集进程指标。
+5. **最后复核缩放**。两分支已支持 50%、75%、100%、125%、150%，默认 100%。窗口和 Live2D 画布为 160～480，交互基准为 320×320。检查系统 DPI 与应用缩放叠加、跨显示器移动、屏幕边缘、PNG 与 Live2D 命中、对话跟随和重启恢复。选择 75% 后应恢复为 240×240 逻辑窗口。`--sizes` 的 20 FPS 与 10 FPS 为强制对照档，不能替代自然待机切换测试。
+
+### macOS 对照数据（2026-12-16）
+
+- 两套真实模型的首次补绘恢复后与同姿态原绘制一致，人工复核首次点击、穿透和缩放通过。五档尺寸共 20 组有效样本，10 FPS 合批 CPU 为 6.36%～7.36%，仍超过空闲 CPU < 2% 的建议目标。动态降帧不能计作持续 20 FPS 达标。
+- 738 秒长测共 54 次选择，活动上下文丢失 0 次，每次切回 PNG 纹理缓存归零。客户端物理占用采样峰值约 249 MiB，最终约 168 MiB，RSS 仍偏高。约 210 MB 是空闲参考线，仍需长测和统一内存口径。
+- 新构建单文件从客户端启动到 /health 成功为 20.08、15.10、16.49 秒，三次均正常退出。服务仍超出 5～8 秒预算。桌宠启动到可交互 ≤ 2 秒需单独测量。保持双平台单文件方案，不擅自更改打包布局或超时。
 
 ## 8. Claude Code 调用授权
 
@@ -192,5 +231,9 @@ C++ 构建与 7 组 CTest 只属于 `main`，不在 `dev/tauri2` 上运行。
 | `docs/python-service-bootstrap.md` | Python 服务实施记录 |
 | `docs/phase0-macos.md` | macOS 验收证据、性能和开发启动复测 |
 | `docs/dual-renderer.md` | WP0.9 双渲染器接入、角色目录与验收 |
+| `docs/live2d-windows-check.md` | Windows WebView2 探针和人工验收（实验分支） |
+| `docs/live2d-performance.md` | 动态调度、常驻开销、长测与尺寸采样（实验分支） |
+| `docs/live2d-pipeline.md` | 合批、首帧和纹理重载验证（实验分支） |
+| `docs/phase0-performance-macos.md` | 优化前的性能基线和采样口径（实验分支） |
 | `tauri/README.md` | Tauri 开发与 sidecar 构建 |
 | `../claude_cache/Tauri_plan.md` | Tauri 重写实施计划（仓库外） |
